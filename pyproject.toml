@@ -1,22 +1,25 @@
 [build-system]
-requires = ["setuptools>=64.0"]
+requires = ["setuptools>=68.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "enterprise-ai-support-agent"
+name = "rag_core"
 version = "0.1.0"
-description = "Enterprise AI Support Agent packaged as a maintainable Python RAG library."
+description = "Modular RAG, tokenization, and LLM routing library."
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
     "chromadb>=1.0",
+    "langchain>=0.3.0",
     "langchain-chroma>=0.2",
     "langchain-community>=0.4",
     "langchain-core>=1.0",
     "langchain-huggingface>=0.2",
+    "langchain-openai>=0.2.0",
     "langchain-text-splitters>=1.0",
     "openai>=1.0",
     "pypdf>=6.0",
+    "python-dotenv>=1.0.0",
     "sentence-transformers>=3.0",
     "tiktoken>=0.9",
 ]
@@ -31,6 +34,9 @@ support-agent-eval = "enterprise_ai_support_agent.rag.eval_cli:main"
 dev = [
     "pytest>=7.0,<9.0",
     "ruff>=0.4",
+]
+adk = [
+    "google-adk>=2.0.0,<3.0.0",
 ]
 
 [tool.setuptools.packages.find]

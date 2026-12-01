@@ -2,6 +2,10 @@
 
 An installable Python library for building an enterprise AI support agent with Retrieval-Augmented Generation (RAG).
 
+The public `rag_core` package provides a stable integration surface for downstream
+services. The existing `enterprise_ai_support_agent` package remains available for
+backwards compatibility.
+
 ## Setup
 
 Create and activate the virtual environment, then install the package in editable mode:
@@ -12,12 +16,24 @@ python -m venv .venv
 pip install -e .
 ```
 
+Copy `.env.example` to `.env` to configure the default LLM provider and models. Keep
+real API keys only in the local `.env` file; it is ignored by Git.
+
+Week 2 and Week 3 services can import the reusable components directly:
+
+```python
+from rag_core import chunk_documents, get_rag_prompt, query_vectorstore
+from rag_core.llm_router import build_chat_client
+from rag_core.vector_store import build_vector_store
+```
+
 ## Development Workflow
 
 - Active development happens on the `dev` branch.
-- Verify the editable package import:
+- Verify the public `rag_core` import and retained legacy package:
 
 ```powershell
+python -c "import rag_core; print(rag_core.__version__)"
 python -c "import enterprise_ai_support_agent; print(enterprise_ai_support_agent.__version__)"
 ```
 
@@ -88,3 +104,26 @@ FAQ), using `sentence-transformers/all-MiniLM-L6-v2` on CPU and 14 labeled quest
 
 This is a small local smoke benchmark, not a production-quality retrieval estimate;
 latency depends on hardware and should be re-measured on the target deployment.
+
+## Week 2 Day 1: Google ADK Agent Scaffold
+
+Google ADK 2.x requires Python 3.11+. Keep the existing Python 3.10 environment for
+the RAG package and create a separate environment for the ADK agent:
+
+```powershell
+py -3.11 -m venv .venv-adk
+.\.venv-adk\Scripts\Activate.ps1
+pip install -e ".[adk]"
+Copy-Item .env.example .env
+```
+
+Set `GOOGLE_API_KEY` in `.env` before sending requests to the Gemini model. To open
+the ADK development UI and load the support-agent package from the repository root:
+
+```powershell
+.\.venv-adk\Scripts\adk.exe web agents
+```
+
+The agent scaffold is in `agents/support_agent/`; it uses `rag_core` to retrieve
+grounded knowledge-base passages and applies explicit citation and no-answer
+guardrails.

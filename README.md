@@ -2,6 +2,10 @@
 
 An installable Python library for building an enterprise AI support agent with Retrieval-Augmented Generation (RAG).
 
+The public `rag_core` package provides a stable integration surface for downstream
+services. The existing `enterprise_ai_support_agent` package remains available for
+backwards compatibility.
+
 ## Setup
 
 Create and activate the virtual environment, then install the package in editable mode:
@@ -12,12 +16,24 @@ python -m venv .venv
 pip install -e .
 ```
 
+Copy `.env.example` to `.env` to configure the default LLM provider and models. Keep
+real API keys only in the local `.env` file; it is ignored by Git.
+
+Week 2 and Week 3 services can import the reusable components directly:
+
+```python
+from rag_core import chunk_documents, get_rag_prompt, query_vectorstore
+from rag_core.llm_router import build_chat_client
+from rag_core.vector_store import build_vector_store
+```
+
 ## Development Workflow
 
 - Active development happens on the `dev` branch.
-- Verify the editable package import:
+- Verify the public `rag_core` import and retained legacy package:
 
 ```powershell
+python -c "import rag_core; print(rag_core.__version__)"
 python -c "import enterprise_ai_support_agent; print(enterprise_ai_support_agent.__version__)"
 ```
 

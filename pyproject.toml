@@ -38,6 +38,9 @@ dev = [
 adk = [
     "google-adk>=2.0.0,<3.0.0",
 ]
+adk-local = [
+    "litellm>=1.65.5",
+]
 
 [tool.setuptools.packages.find]
 where = ["src"]

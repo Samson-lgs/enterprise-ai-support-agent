@@ -121,9 +121,33 @@ Set `GOOGLE_API_KEY` in `.env` before sending requests to the Gemini model. To o
 the ADK development UI and load the support-agent package from the repository root:
 
 ```powershell
-.\.venv-adk\Scripts\adk.exe web agents
+.\.venv-adk\Scripts\adk.exe web agents/
 ```
 
-The agent scaffold is in `agents/support_agent/`; it uses `rag_core` to retrieve
-grounded knowledge-base passages and applies explicit citation and no-answer
-guardrails.
+For a local Ollama-backed session (no Google API key required), install the
+optional LiteLLM adapter and set these variables in the current PowerShell session:
+
+```powershell
+pip install -e ".[adk,adk-local]"
+$env:GOOGLE_ADK_MODEL = "ollama_chat/llama3.2:latest"
+$env:OLLAMA_API_BASE = "http://localhost:11434"
+.\.venv-adk\Scripts\adk.exe web agents/
+```
+
+The agent scaffold is in `agents/support_agent/`; its root router delegates
+knowledge questions to `knowledge_agent` and explicit escalation requests to
+`escalation_agent`. The knowledge specialist uses `rag_core` to retrieve grounded
+passages with citations and a no-answer fallback. The escalation specialist's
+`create_support_ticket` tool records explicitly requested
+escalations in the local JSONL file configured by `SUPPORT_TICKET_LOG` (default
+`data/support_tickets.jsonl`). This is a local log, not an external ticketing
+integration; the generated file is ignored by Git.
+
+Deterministic ADK lifecycle callbacks in `guardrails.py` redact email addresses
+and phone numbers before model/tool calls and short-circuit detected
+instruction-override attempts. These pattern-based guardrails cover common
+jailbreak phrases; they are not a substitute for application-level access control
+or a comprehensive prompt-injection detector.
+
+See [docs/framework_comparison.md](docs/framework_comparison.md) for a concise
+mapping of the same workflow to CrewAI and AutoGen.

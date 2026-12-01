@@ -29,6 +29,15 @@ Load the sample enterprise documents (`data/sample_docs/`) with LangChain's `PyP
 .\.venv\Scripts\python.exe -m enterprise_ai_support_agent.rag.cli
 ```
 
+## Day 3: Local Embeddings & ChromaDB Indexing
+
+Embed document chunks locally using `sentence-transformers/all-MiniLM-L6-v2` (\$0 API cost) and persist them in ChromaDB (`data/chroma_db/`) with `source_filename`, `section`, and `chunk_id` metadata for filtered retrieval:
+
+```powershell
+.\.venv\Scripts\python.exe -m enterprise_ai_support_agent.rag.index_cli --reset
+.\.venv\Scripts\python.exe -m enterprise_ai_support_agent.rag.index_cli --skip-index --filter-file it_support_handbook.pdf --query "How do I reset Okta MFA?"
+```
+
 Run tests and linter:
 
 ```powershell

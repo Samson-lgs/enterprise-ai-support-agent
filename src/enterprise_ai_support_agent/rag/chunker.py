@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
+from pathlib import Path
 
 from langchain_core.documents import Document
 from langchain_text_splitters import RecursiveCharacterTextSplitter
@@ -16,6 +18,43 @@ from enterprise_ai_support_agent.rag.tokenizer import (
 
 DEFAULT_CHUNK_SIZE = 500
 DEFAULT_CHUNK_OVERLAP = 50
+
+_MARKDOWN_HEADING_RE = re.compile(r"(?m)^#{1,3}\s+(.+?)\s*$")
+_PAGE_HEADING_RE = re.compile(r"(?m)^Page\s+\d+:\s*(.+?)\s*$")
+_NUMBERED_HEADING_RE = re.compile(r"(?m)^(\d+(?:\.\d+)?\.\s+[A-Z][^\n]{2,80})\s*$")
+
+
+def _extract_section(
+    text: str,
+    metadata: dict[str, object],
+    previous_section: str | None = None,
+) -> str:
+    """Infer a concise section title from chunk headings or prior document context."""
+    if "section" in metadata and str(metadata["section"]).strip():
+        return str(metadata["section"]).strip()
+
+    for pattern in (_MARKDOWN_HEADING_RE, _PAGE_HEADING_RE, _NUMBERED_HEADING_RE):
+        match = pattern.search(text)
+        if match:
+            return match.group(1).strip()
+
+    if previous_section:
+        return previous_section
+
+    page = metadata.get("page")
+    if isinstance(page, int):
+        return f"Page {page + 1}"
+    return "General"
+
+
+def _build_chunk_id(metadata: dict[str, object], chunk_index: int) -> str:
+    """Build a deterministic, human-readable chunk identifier."""
+    raw_name = metadata.get("file_name") or metadata.get("source") or "document"
+    file_name = Path(str(raw_name)).name
+    page = metadata.get("page")
+    if isinstance(page, int):
+        return f"{file_name}::p{page}::c{chunk_index}"
+    return f"{file_name}::c{chunk_index}"
 
 
 @dataclass(frozen=True)
@@ -84,10 +123,21 @@ def chunk_documents(
     raw_chunks = splitter.split_documents(list(documents))
 
     enriched_chunks: list[Document] = []
+    last_section_by_source: dict[str, str] = {}
     for idx, chunk in enumerate(raw_chunks):
         token_count = count_tokens(chunk.page_content, encoding_name=encoding.name)
         metadata = dict(chunk.metadata)
+        source_key = str(metadata.get("file_name") or metadata.get("source") or "document")
+        section = _extract_section(
+            chunk.page_content,
+            metadata,
+            previous_section=last_section_by_source.get(source_key),
+        )
+        last_section_by_source[source_key] = section
+
         metadata["chunk_index"] = idx
+        metadata["chunk_id"] = _build_chunk_id(metadata, idx)
+        metadata["section"] = section
         metadata["token_count"] = token_count
         metadata["encoding_name"] = encoding.name
         enriched_chunks.append(Document(page_content=chunk.page_content, metadata=metadata))

@@ -1,0 +1,163 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [4 0 R 6 0 R 8 0 R] /Count 3 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>
+endobj
+5 0 obj
+<< /Length 2924 >>
+stream
+BT
+/F1 10 Tf
+50 750 Td
+14 TL
+(NovaCloud Corp - Enterprise IT Support Handbook \(v2.4\)) Tj
+T* (Page 1: Identity, Single Sign-On, and Multi-Factor Authentication) Tj
+T* () Tj
+T* (1. Purpose and Scope) Tj
+T* (This handbook defines standard operating procedures for internal IT support engineers) Tj
+T* (and helpdesk analysts supporting corporate endpoints, identity access, VPN connectivity,) Tj
+T* (and SaaS provisioning across NovaCloud Corp global offices and remote employees.) Tj
+T* () Tj
+T* (2. Okta SSO and MFA Recovery Procedures) Tj
+T* (All corporate applications authenticate through Okta Single Sign-On using hardware) Tj
+T* (FIDO2 keys \(YubiKey 5 Series\) or Okta Verify FastPass. SMS and voice-call MFA factors) Tj
+T* (are prohibited for production access due to SIM-swapping risks.) Tj
+T* () Tj
+T* (When an employee loses or replaces their primary MFA device:) Tj
+T* (- Verify caller identity over live video using government photo ID plus manager confirmation) Tj
+T* (  recorded in ServiceNow ticket notes before issuing any factor reset.) Tj
+T* (- Issue a time-bound 4-hour MFA Bypass Code via the Okta Admin Console under) Tj
+T* (  Directory > People > More Actions > Reset Multifactor.) Tj
+T* (- Require the user to enroll a new YubiKey or Okta Verify device during the active call) Tj
+T* (  and confirm at least two phishing-resistant factors remain registered.) Tj
+T* (- Never send bypass codes over unencrypted email or public Slack channels; deliver) Tj
+T* (  them verbally on the verified video call or through the encrypted password vault.) Tj
+T* () Tj
+T* (3. Passwordless and Break-Glass Guidelines) Tj
+T* (Workstation login uses platform SSO bound to the hardware Secure Enclave or TPM 2.0.) Tj
+T* (If Okta experiences a regional identity outage, engineers should follow Runbook SEC-104) Tj
+T* (to validate local cached credentials and avoid mass-resetting user passwords.) Tj
+T* () Tj
+T* (3.1 Privilege Escalation and Just-In-Time \(JIT\) Admin Access) Tj
+T* (Standing administrative privileges are disabled across AWS, GCP, and production) Tj
+T* (Kubernetes clusters. Engineers requiring elevated permissions must submit a JIT access) Tj
+T* (request in Okta Access Requests specifying the target environment, Jira ticket ID, and) Tj
+T* (duration \(maximum 4 hours\). Peer approval from an on-call team lead is mandatory for) Tj
+T* (production database read/write roles, and all elevated shell sessions are recorded in) Tj
+T* (Teleport for 365-day SOC 2 audit retention.) Tj
+T* () Tj
+T* (3.2 Service Account and Secret Rotation Standards) Tj
+T* (Helpdesk personnel must never create personal API tokens on behalf of automated CI/CD) Tj
+T* (pipelines. Machine identities use OIDC workload identity federation wherever supported;) Tj
+T* (legacy static keys must be stored in HashiCorp Vault and rotated every 60 days with) Tj
+T* (automated Slack alerts dispatched 14 days prior to expiration.) Tj
+ET
+endstream
+endobj
+6 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 7 0 R >>
+endobj
+7 0 obj
+<< /Length 1787 >>
+stream
+BT
+/F1 10 Tf
+50 750 Td
+14 TL
+(Page 2: Corporate VPN, Zero-Trust Access, and Network Troubleshooting) Tj
+T* () Tj
+T* (4. Zero-Trust Network Access \(ZTNA\) and WireGuard VPN) Tj
+T* (Internal engineering portals, staging Kubernetes clusters, and admin consoles sit) Tj
+T* (behind the NovaGate Zero-Trust proxy and require a valid device posture certificate) Tj
+T* (alongside an active WireGuard tunnel.) Tj
+T* () Tj
+T* (Common VPN Connection Failures and Resolutions:) Tj
+T* (Error WG-401 \(Device Posture Check Failed\):) Tj
+T* (- Confirm full-disk encryption \(FileVault on macOS or BitLocker on Windows\) is enabled) Tj
+T* (  and escrowed in MDM \(Jamf Pro or Microsoft Intune\).) Tj
+T* (- Check that CrowdStrike Falcon sensor status is 'Connected' and OS security patches) Tj
+T* (  are no older than 14 days past release.) Tj
+T* (- Run 'novagate doctor --refresh-cert' from the terminal to renew an expired posture cert.) Tj
+T* () Tj
+T* (Error WG-408 \(Split-DNS Resolution Timeout\):) Tj
+T* (- Verify local DNS resolvers are not overridden by hotel or captive-portal Wi-Fi.) Tj
+T* (- Flush the OS DNS cache \('ipconfig /flushdns' on Windows or 'dscacheutil -flushcache') Tj
+T* (  on macOS\) and reconnect to the nearest edge gateway \(us-east, eu-central, ap-south\).) Tj
+T* (- If UDP port 51820 is blocked by a restrictive corporate or airport firewall, toggle) Tj
+T* (  'Fallback TCP-443 Tunnel' in the NovaGate desktop client preferences.) Tj
+T* () Tj
+T* (5. Wi-Fi Certificates and Guest Network Policy) Tj
+T* (Employees in office locations must connect exclusively to 'NovaCorp-802.1X' using) Tj
+T* (MDM-deployed EAP-TLS certificates. Personal mobile devices and visitor laptops must use) Tj
+T* ('NovaCorp-Guest', which isolates clients from all internal RFC-1918 subnets.) Tj
+ET
+endstream
+endobj
+8 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 9 0 R >>
+endobj
+9 0 obj
+<< /Length 2168 >>
+stream
+BT
+/F1 10 Tf
+50 750 Td
+14 TL
+(Page 3: Endpoint Provisioning, Software Approvals, and Offboarding) Tj
+T* () Tj
+T* (6. New-Hire Laptop Provisioning Checklist) Tj
+T* (IT Operations ships pre-enrolled laptops at least 5 business days prior to start date.) Tj
+T* (Before shipping, confirm every endpoint passes the automated Golden Image checklist:) Tj
+T* (- Zero-touch MDM enrollment \(Automated Device Enrollment / Autopilot\) verified.) Tj
+T* (- Disk encryption active with recovery key escrowed in Jamf/Intune.) Tj
+T* (- Endpoint Detection and Response \(EDR\) agent reporting healthy telemetry.) Tj
+T* (- Standard productivity bundle installed: browser, password manager, Slack, Zoom,) Tj
+T* (  and NovaGate ZTNA client.) Tj
+T* () Tj
+T* (7. Software Procurement and Shadow IT Policy) Tj
+T* (Employees requesting new third-party SaaS tools or CLI utilities that process company) Tj
+T* (or customer data must submit a Software Review Request in Jira \(ITSEC queue\). Tools) Tj
+T* (with SOC 2 Type II attestation and SAML SSO support receive expedited 3-day review.) Tj
+T* (Unapproved browser extensions requesting 'read and change all data on websites' are) Tj
+T* (automatically blocked by enterprise browser policy.) Tj
+T* () Tj
+T* (8. Incident Severity Levels and Escalation Matrix) Tj
+T* (- P1 Critical \(Company-wide outage, active security incident\): Page On-Call SRE and) Tj
+T* (  Security Operations immediately; 15-minute SLA; open #inc-war-room.) Tj
+T* (- P2 High \(Departmental service degradation, VIP blocker\): 30-minute SLA; escalate to) Tj
+T* (  Tier 2 Infrastructure if unresolved within 2 hours.) Tj
+T* (- P3 Medium \(Single-user hardware/software issue with workaround\): 4-business-hour SLA.) Tj
+T* (- P4 Low \(General how-to, accessory order, planned hardware refresh\): 1-business-day SLA.) Tj
+T* () Tj
+T* (9. Employee Offboarding and Asset Recovery) Tj
+T* (Upon HR termination webhook trigger, Okta immediately suspends SSO sessions, revokes) Tj
+T* (OAuth refresh tokens, and triggers remote MDM lock within 5 minutes. IT Asset Management) Tj
+T* (dispatches a prepaid insured return box and tracks hardware receipt within 10 business days.) Tj
+ET
+endstream
+endobj
+xref
+0 10
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000127 00000 n 
+0000000197 00000 n 
+0000000323 00000 n 
+0000003298 00000 n 
+0000003424 00000 n 
+0000005262 00000 n 
+0000005388 00000 n 
+trailer
+<< /Size 10 /Root 1 0 R >>
+startxref
+7607
+%%EOF

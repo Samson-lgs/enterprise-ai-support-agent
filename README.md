@@ -44,3 +44,47 @@ Run tests and linter:
 .\.venv\Scripts\python.exe -m pytest
 .\.venv\Scripts\ruff.exe check src tests
 ```
+
+## Day 4-5: Grounded Prompts and LLM Routing
+
+Answers use the versioned `support-grounded-v1` prompt. The prompt requires source
+citations and returns "I don't know." when retrieved context is insufficient.
+
+Use the local Ollama fallback (default):
+
+```powershell
+ollama pull llama3.2
+.\.venv\Scripts\python.exe -m enterprise_ai_support_agent.rag.answer_cli "How do I reset Okta MFA?"
+```
+
+Use OpenAI instead with an environment variable:
+
+```powershell
+$env:OPENAI_API_KEY = "your-key"
+.\.venv\Scripts\python.exe -m enterprise_ai_support_agent.rag.answer_cli --provider openai "How do I reset Okta MFA?"
+```
+
+## Day 6-7: Retrieval Evaluation
+
+Run the sample retrieval evaluation against the persisted ChromaDB collection:
+
+```powershell
+.\.venv\Scripts\python.exe -m enterprise_ai_support_agent.rag.eval_cli --k 3
+```
+
+The evaluation uses manually labeled relevant chunk IDs, reports micro Context
+Recall@k and nearest-rank p95 retrieval latency, and warms up the embedding/search
+path before timing. Latency includes query embedding and ChromaDB search.
+
+### Sample benchmark
+
+Run on 2026-12-01 against the 8-chunk sample index (support handbook PDF and product
+FAQ), using `sentence-transformers/all-MiniLM-L6-v2` on CPU and 14 labeled questions:
+
+| Metric | Result |
+| --- | ---: |
+| Context Recall@3 | 100% (14/14 relevant chunks retrieved) |
+| p95 retrieval latency | 25.12 ms |
+
+This is a small local smoke benchmark, not a production-quality retrieval estimate;
+latency depends on hardware and should be re-measured on the target deployment.

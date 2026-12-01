@@ -7,14 +7,17 @@ import math
 from pathlib import Path
 
 import pytest
+from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
 
 from enterprise_ai_support_agent.rag import (
     ChunkingConfig,
     EmbeddingConfig,
+    RetrievalCase,
     VectorStoreConfig,
     build_metadata_filter,
     chunk_documents,
+    evaluate_retrieval,
     index_documents,
     load_documents,
     load_vectorstore,
@@ -140,3 +143,40 @@ def test_embedding_and_store_config_validation() -> None:
         EmbeddingConfig(batch_size=0)
     with pytest.raises(ValueError, match="non-empty"):
         VectorStoreConfig(collection_name="")
+
+
+def test_retrieval_evaluation_measures_relevant_chunk_recall(tmp_path: Path) -> None:
+    docs = [
+        Document(
+            page_content="identity recovery",
+            metadata={"chunk_id": "identity::c0"},
+        ),
+        Document(
+            page_content="webhook retries",
+            metadata={"chunk_id": "webhooks::c1"},
+        ),
+    ]
+    embeddings = DeterministicHashEmbeddings()
+    store_cfg = VectorStoreConfig(
+        persist_directory=tmp_path / "evaluation-test-chroma",
+        collection_name="test_retrieval_evaluation",
+    )
+    store = index_documents(
+        docs,
+        embedding_function=embeddings,
+        config=store_cfg,
+        reset_collection=True,
+    )
+    report = evaluate_retrieval(
+        store,
+        cases=(
+            RetrievalCase("identity recovery", ("identity::c0",)),
+            RetrievalCase("webhook retries", ("webhooks::c1",)),
+        ),
+        k=2,
+    )
+
+    assert report.context_recall == 1.0
+    assert report.relevant_chunks_retrieved == 2
+    assert report.total_relevant_chunks == 2
+    assert report.p95_latency_ms >= 0

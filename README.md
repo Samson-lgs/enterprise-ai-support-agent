@@ -104,3 +104,26 @@ FAQ), using `sentence-transformers/all-MiniLM-L6-v2` on CPU and 14 labeled quest
 
 This is a small local smoke benchmark, not a production-quality retrieval estimate;
 latency depends on hardware and should be re-measured on the target deployment.
+
+## Week 2 Day 1: Google ADK Agent Scaffold
+
+Google ADK 2.x requires Python 3.11+. Keep the existing Python 3.10 environment for
+the RAG package and create a separate environment for the ADK agent:
+
+```powershell
+py -3.11 -m venv .venv-adk
+.\.venv-adk\Scripts\Activate.ps1
+pip install -e ".[adk]"
+Copy-Item .env.example .env
+```
+
+Set `GOOGLE_API_KEY` in `.env` before sending requests to the Gemini model. To open
+the ADK development UI and load the support-agent package from the repository root:
+
+```powershell
+.\.venv-adk\Scripts\adk.exe web agents
+```
+
+The agent scaffold is in `agents/support_agent/`; it uses `rag_core` to retrieve
+grounded knowledge-base passages and applies explicit citation and no-answer
+guardrails.

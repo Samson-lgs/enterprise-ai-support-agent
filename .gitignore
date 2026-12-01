@@ -39,6 +39,11 @@ env/
 .coverage
 htmlcov/
 
+# Local vector database persistence
+data/chroma_db/
+.chroma/
+*.sqlite3
+
 # IDE / OS
 .vscode/
 .idea/

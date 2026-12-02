@@ -18,12 +18,14 @@ its health endpoint reports `vector_store_ready: true`. That readiness flag
 confirms a vector-store object was initialized; it does not confirm documents
 were indexed.
 
-**The application is not deployed to a production cloud service.** Docker is
-not installed on this machine, and prior cloud setup checks found the linked
-Google Cloud billing account closed. The locally running services are
-reachable, but chat was not exercised because doing so could invoke a
-chargeable model provider. Do not expose the current unauthenticated APIs
-publicly until authentication and production storage are addressed.
+**Only the frontend is deployed.** The Orbit UI is publicly available on
+Streamlit Community Cloud, but the Agent and RAG APIs are not deployed or
+connected, so cloud chat is not functional yet. Docker is not installed on this
+machine, and prior cloud setup checks found the linked Google Cloud billing
+account closed. The locally running services are reachable, but chat was not
+exercised because doing so could invoke a chargeable model provider. Do not
+expose the current unauthenticated APIs publicly until authentication and
+production storage are addressed.
 
 ## What Is Implemented
 
@@ -61,7 +63,7 @@ service files under [`services/`](../services/).
 | Live RAG retrieval | **Failed functional smoke check** | Four sample queries returned zero results |
 | Local Compose validation/build | **Not run** | Docker CLI is not installed on this machine |
 | GitHub Actions | **Passed** | [Run 46812940201](https://github.com/Samson-lgs/enterprise-ai-support-agent/actions/runs/46812940201), commit `fc1f0a0`; includes lint/tests and Compose image build |
-| Cloud deployment | **Not deployed** | Prior Google Cloud checks found the linked billing account closed; no Render deployment was created |
+| Cloud deployment | **Frontend only** | [Public Streamlit UI](https://enterprise-ai-support-agent-hbhzker88sr4tfqeyxnyvn.streamlit.app/) responds; Agent/RAG APIs remain undeployed and chat is not connected |
 
 ### Live Retrieval Probe
 
@@ -195,13 +197,24 @@ The snippets should not be copied over the repository files as written:
    [resume_project_entry.md](resume_project_entry.md). No full resume file was
    available in the repository, and an ATS score cannot be guaranteed.
 
-## Worktree State
+## Worktree State at Initial Report
 
-At the time of this report, the feature branch was aligned with its remote
-tracking branch. Documentation changes were local and uncommitted:
+At the time of the initial report, the feature branch was aligned with its
+remote tracking branch. These documentation changes were local and uncommitted:
 
 - Modified: [README.md](../README.md)
 - Added: [resume_project_entry.md](resume_project_entry.md)
 - Added by this report: [project_status_report.md](project_status_report.md)
 
-No application source files were changed for this report.
+No application source files were changed for the initial report.
+
+## Deployment Follow-up
+
+After the initial report, the Orbit frontend was committed and pushed on
+`feat/week4-dockerfiles`. Streamlit Community Cloud serves it at
+[enterprise-ai-support-agent-hbhzker88sr4tfqeyxnyvn.streamlit.app](https://enterprise-ai-support-agent-hbhzker88sr4tfqeyxnyvn.streamlit.app/).
+The public URL was verified to return HTTP 200 and render the Orbit app. The
+backend remains separate and must be deployed before chat, citations, feedback,
+or live service checks can work from the cloud app. Configure
+`AGENT_SERVICE_URL` and `RAG_SERVICE_URL` in Streamlit app Secrets only after
+the corresponding APIs have secure, reachable HTTPS endpoints.

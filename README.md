@@ -6,6 +6,62 @@ The public `rag_core` package provides a stable integration surface for downstre
 services. The existing `enterprise_ai_support_agent` package remains available for
 backwards compatibility.
 
+## Enterprise Architecture
+
+The Streamlit client talks only to the Agent API. The agent routes questions to
+the knowledge or escalation specialist; the knowledge path retrieves cited
+passages from the independent RAG API, while the orchestration service manages
+model calls, sessions, caching, feedback, and escalation records.
+
+```mermaid
+flowchart LR
+    User["Support user"] --> UI["Streamlit UI"]
+    UI --> AgentAPI["Agent API · FastAPI + Google ADK"]
+    AgentAPI --> Router["Support router"]
+    Router --> Knowledge["Knowledge specialist"]
+    Router --> Escalation["Escalation specialist"]
+    Knowledge --> RAGAPI["RAG API · FastAPI"]
+    RAGAPI --> Embeddings["Sentence Transformers"]
+    Embeddings --> Chroma[("ChromaDB vector store")]
+    Chroma --> RAGAPI
+    RAGAPI --> Knowledge
+    AgentAPI --> Model["Gemini or local Ollama"]
+    AgentAPI --> Cache[("Redis response cache; in-memory fallback")]
+    AgentAPI --> Sessions[("SQLite ADK sessions")]
+    AgentAPI --> Feedback[("JSONL feedback log")]
+    Escalation --> Tickets[("Local JSONL ticket log")]
+    Escalation -. optional webhook .-> Slack["Slack Incoming Webhook"]
+```
+
+### Evaluation Snapshot
+
+| Metric | Result | Scope |
+| --- | ---: | --- |
+| Context Recall@3 | 100% (14/14 relevant chunks retrieved) | 14 manually labeled questions against an 8-chunk sample index |
+| p95 retrieval latency | 25.12 ms | Local CPU smoke benchmark; includes query embedding and ChromaDB search |
+| LLM response cache hit rate | Not measured | Hit/miss telemetry and representative request traffic are not available |
+| End-to-end chat p95 latency | Not measured | The retrieval benchmark excludes agent orchestration and model-provider latency |
+
+The retrieval results are a small local smoke benchmark, not production-quality
+estimates. See [Retrieval Evaluation](#day-6-7-retrieval-evaluation) for how to
+run it and its measurement date.
+
+### Business Impact and Pilot Goals
+
+The system is designed to answer routine support questions with source
+citations, decline to answer when the knowledge base is insufficient, and
+support human escalation. The repository has no production ticketing
+integration, measured ticket-deflection results, or validated service-level
+outcomes; escalation records are local, with optional Slack notification.
+
+Suggested pilot goals, **not achieved results or production SLAs**:
+
+- Reduce eligible repeat Tier-1 FAQ tickets by 20%.
+- Answer or route at least 95% of eligible requests within 60 seconds.
+
+Validate these targets against a ticket-volume baseline and end-to-end
+observability before treating them as commitments.
+
 ## Setup
 
 Create and activate the virtual environment, then install the package in editable mode:
@@ -92,18 +148,11 @@ The evaluation uses manually labeled relevant chunk IDs, reports micro Context
 Recall@k and nearest-rank p95 retrieval latency, and warms up the embedding/search
 path before timing. Latency includes query embedding and ChromaDB search.
 
-### Sample benchmark
-
-Run on 2026-12-01 against the 8-chunk sample index (support handbook PDF and product
-FAQ), using `sentence-transformers/all-MiniLM-L6-v2` on CPU and 14 labeled questions:
-
-| Metric | Result |
-| --- | ---: |
-| Context Recall@3 | 100% (14/14 relevant chunks retrieved) |
-| p95 retrieval latency | 25.12 ms |
-
-This is a small local smoke benchmark, not a production-quality retrieval estimate;
-latency depends on hardware and should be re-measured on the target deployment.
+The evaluation ran on 2026-12-01 against the 8-chunk sample index (support
+handbook PDF and product FAQ), using `sentence-transformers/all-MiniLM-L6-v2`
+on CPU and 14 manually labeled questions. The results and their limitations
+are summarized in the [evaluation snapshot](#evaluation-snapshot); latency
+depends on hardware and should be re-measured on the target deployment.
 
 ## Week 2 Day 1: Google ADK Agent Scaffold
 
@@ -223,6 +272,24 @@ can check both APIs using `RAG_SERVICE_URL` and `AGENT_SERVICE_URL`. Check each
 API directly at `http://127.0.0.1:8001/health` and
 `http://127.0.0.1:8002/health`; FastAPI's interactive API docs are available at
 each service's `/docs` path.
+
+### Deploy the UI to Streamlit Community Cloud
+
+The UI dependencies are pinned in [`ui/requirements.txt`](ui/requirements.txt).
+In Community Cloud, create an app from this public repository, choose the
+`feat/week4-dockerfiles` branch, and set the main file to `ui/app.py`. The
+frontend can render on its own, but chat and service checks require separately
+hosted Agent and RAG APIs. Add their reachable HTTPS URLs in the app's Secrets:
+
+```toml
+AGENT_SERVICE_URL = "https://<agent-api-host>"
+RAG_SERVICE_URL = "https://<rag-api-host>"
+```
+
+No cloud backend is currently deployed, so the Community Cloud frontend alone
+will not provide working chat. Do not expose the current APIs publicly until
+authentication and durable production storage are configured. Never commit
+actual credentials or webhook secrets.
 
 Assistant replies include citations from retrieved passages and any generated
 escalation ticket IDs. Thumbs-up/down feedback is posted to `POST /feedback` with

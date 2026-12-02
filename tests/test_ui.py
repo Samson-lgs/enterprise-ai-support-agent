@@ -54,3 +54,28 @@ def test_chat_displays_sources_and_tickets_and_submits_feedback() -> None:
         "turn_id": "turn-1",
         "rating": "up",
     }
+
+
+def test_quick_start_sends_selected_prompt() -> None:
+    chat_response = Mock()
+    chat_response.json.return_value = {
+        "session_id": "session-quick",
+        "turn_id": "turn-quick",
+        "answer": "Example answer",
+        "citations": [],
+        "ticket_ids": [],
+    }
+
+    with patch("requests.post", return_value=chat_response) as post:
+        app = AppTest.from_file(
+            Path(__file__).resolve().parents[1] / "ui" / "app.py"
+        ).run()
+        app.button[0].click().run()
+
+    assert not app.exception
+    assert post.call_args.kwargs["json"] == {
+        "message": "Which identity providers does NovaCloud support?"
+    }
+    assert app.session_state["messages"][0]["content"] == (
+        "Which identity providers does NovaCloud support?"
+    )

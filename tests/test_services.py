@@ -439,6 +439,10 @@ def test_agent_factory_wires_async_rag_and_slack_tools() -> None:
     import httpx
 
     import services.agent_service.main as agent_service
+    from services.agent_service.cache import InMemoryResponseCache
+    from services.agent_service.retries import RetryingLlm
+
+    cache = InMemoryResponseCache()
 
     def unused_handler(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json={"results": []})
@@ -451,12 +455,16 @@ def test_agent_factory_wires_async_rag_and_slack_tools() -> None:
                 client,
                 "http://rag-service:8001",
                 None,
+                response_cache=cache,
             )
 
     root_agent = asyncio.run(build_agent())
     specialists = {agent.name: agent for agent in root_agent.sub_agents}
 
     assert root_agent.name == "support_agent"
+    assert isinstance(root_agent.model, RetryingLlm)
+    assert root_agent.before_model_callback is not None
+    assert root_agent.after_model_callback is not None
     assert [tool.__name__ for tool in specialists["knowledge_agent"].tools] == [
         "search_knowledge_base"
     ]

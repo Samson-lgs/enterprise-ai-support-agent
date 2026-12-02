@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -24,6 +24,12 @@ from google.genai import types
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.engine import make_url
 
+from services.agent_service.cache import (
+    ResponseCache,
+    create_model_cache_callbacks,
+    create_response_cache,
+)
+
 APP_NAME = "enterprise_support_agent"
 API_USER_ID = "support-api"
 
@@ -31,6 +37,7 @@ AgentFactory = Callable[[httpx.AsyncClient, str, str | None], Agent]
 SessionServiceFactory = Callable[[], BaseSessionService]
 RunnerFactory = Callable[[Agent, BaseSessionService], Runner]
 HttpClientFactory = Callable[..., httpx.AsyncClient]
+ResponseCacheFactory = Callable[[], Awaitable[ResponseCache]]
 
 
 class APIModel(BaseModel):
@@ -125,16 +132,26 @@ def _build_agent(
     client: httpx.AsyncClient,
     rag_service_url: str,
     slack_webhook_url: str | None,
+    response_cache: ResponseCache | None = None,
 ) -> Agent:
     from agents.support_agent.agent import build_support_agent
     from agents.support_agent.tools import (
         make_rag_service_search_tool,
         make_slack_ticket_tool,
     )
+    from services.agent_service.retries import build_retrying_model
 
+    before_model_callback, after_model_callback = (
+        create_model_cache_callbacks(response_cache)
+        if response_cache is not None
+        else (None, None)
+    )
     return build_support_agent(
         search_tool=make_rag_service_search_tool(client, rag_service_url),
         ticket_tool=make_slack_ticket_tool(client, slack_webhook_url),
+        model_factory=build_retrying_model,
+        before_model_callback_override=before_model_callback,
+        after_model_callback_override=after_model_callback,
     )
 
 
@@ -144,9 +161,9 @@ def create_app(
     session_service_factory: SessionServiceFactory | None = None,
     runner_factory: RunnerFactory | None = None,
     http_client_factory: HttpClientFactory | None = None,
+    response_cache_factory: ResponseCacheFactory | None = None,
 ) -> FastAPI:
     load_dotenv()
-    create_agent = agent_factory or _build_agent
     create_session_service = session_service_factory or _create_session_service
     create_runner = runner_factory or (
         lambda agent, session_service: Runner(
@@ -156,6 +173,7 @@ def create_app(
         )
     )
     create_http_client = http_client_factory or httpx.AsyncClient
+    create_cache = response_cache_factory or create_response_cache
     rag_service_url = os.getenv(
         "RAG_SERVICE_URL",
         "http://127.0.0.1:8001",
@@ -166,18 +184,32 @@ def create_app(
     async def lifespan(application: FastAPI):
         client = create_http_client(timeout=httpx.Timeout(5.0))
         session_service: BaseSessionService | None = None
+        response_cache: ResponseCache | None = None
         try:
             session_service = create_session_service()
             if isinstance(session_service, DatabaseSessionService):
                 await session_service.prepare_tables()
-            agent = create_agent(client, rag_service_url, slack_webhook_url)
+            response_cache = await create_cache()
+            if agent_factory is None:
+                agent = _build_agent(
+                    client,
+                    rag_service_url,
+                    slack_webhook_url,
+                    response_cache,
+                )
+            else:
+                agent = agent_factory(client, rag_service_url, slack_webhook_url)
             application.state.session_service = session_service
             application.state.runner = create_runner(agent, session_service)
             application.state.http_client = client
+            application.state.response_cache = response_cache
             yield
         finally:
             application.state.runner = None
             application.state.session_service = None
+            application.state.response_cache = None
+            if response_cache is not None:
+                await response_cache.close()
             await client.aclose()
             if isinstance(session_service, DatabaseSessionService):
                 await session_service.db_engine.dispose()

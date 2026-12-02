@@ -24,6 +24,7 @@ from rag_core import (
     load_vectorstore,
     query_vectorstore,
 )
+from services.rag_service.retries import RetryingEmbeddings
 
 EmbeddingFactory = Callable[[], Embeddings]
 VectorStoreFactory = Callable[[Embeddings, VectorStoreConfig], Chroma]
@@ -103,7 +104,7 @@ def create_app(
     vectorstore_factory: VectorStoreFactory | None = None,
 ) -> FastAPI:
     create_embeddings = embedding_factory or (
-        lambda: build_embeddings(EmbeddingConfig())
+        lambda: RetryingEmbeddings(build_embeddings(EmbeddingConfig()))
     )
     create_vectorstore = vectorstore_factory or (
         lambda embeddings, config: load_vectorstore(embeddings, config)

@@ -330,3 +330,42 @@ integrate Jira. The health endpoints and local SQLite/Chroma settings demonstrat
 the service boundaries, but production deployments still need shared storage,
 authentication, observability, and deployment-specific readiness/liveness
 probes.
+
+## Week 4 Day 1: Response Caching and Retries
+
+The Agent API caches complete text-only ADK model responses for five minutes by
+default. Cache keys are SHA-256 hashes of the complete model request after the
+existing PII-redaction callback runs. Responses containing function calls,
+partial output, or model errors are not cached, so a cache hit cannot suppress
+ticket creation or other tool execution. Redis is used when `REDIS_URL` is set;
+without it, the service uses a bounded in-memory cache suitable for local
+development and tests. The in-memory cache is per process and is not shared
+between replicas.
+
+To run Redis locally, start the container and configure the Agent API in the same
+PowerShell session:
+
+```powershell
+docker compose up -d redis
+$env:REDIS_URL = "redis://127.0.0.1:6379/0"
+$env:LLM_CACHE_TTL_SECONDS = "300"
+```
+
+The Compose file binds Redis to localhost only. A configured Redis endpoint is
+checked during Agent API startup; if it is unavailable, startup fails instead of
+silently switching a multi-replica deployment to process-local caching. If Redis
+becomes unavailable after startup, cache reads and writes are logged and skipped
+while model requests continue.
+
+The Agent API retries transient LLM transport/provider failures up to three
+attempts with exponential delays (250 ms, then 500 ms, capped at 2 seconds).
+Retries stop if a streaming response has already emitted output. RAG embedding
+calls use the same bounded backoff for transient transport failures; invalid
+input and other non-transient errors are returned without retrying. No complete
+agent turn is replayed, avoiding duplicate tool side effects.
+
+Run the focused resilience tests with:
+
+```powershell
+.\.venv-adk\Scripts\python.exe -m pytest -q tests/test_agent_resilience.py tests/test_rag_retries.py
+```

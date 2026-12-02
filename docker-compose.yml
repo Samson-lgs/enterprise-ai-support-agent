@@ -3,6 +3,8 @@ services:
     image: redis:7-alpine
     ports:
       - "127.0.0.1:6379:6379"
+    networks:
+      - support-network
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
@@ -17,6 +19,8 @@ services:
       dockerfile: services/rag_service/Dockerfile
     ports:
       - "127.0.0.1:8001:8001"
+    networks:
+      - support-network
     volumes:
       - rag-data:/app/data
       - rag-model-cache:/home/app/.cache
@@ -52,9 +56,38 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+    networks:
+      - support-network
     volumes:
       - agent-data:/app/data
       - agent-cache:/home/app/.cache
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=64m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    restart: unless-stopped
+
+  ui:
+    image: enterprise-ai-support-agent/ui:local
+    build:
+      context: .
+      dockerfile: ui/Dockerfile
+    environment:
+      AGENT_SERVICE_URL: http://agent-service:8002
+      RAG_SERVICE_URL: http://rag-service:8001
+    ports:
+      - "127.0.0.1:8501:8501"
+    depends_on:
+      agent-service:
+        condition: service_healthy
+      rag-service:
+        condition: service_healthy
+    networks:
+      - support-network
     init: true
     read_only: true
     tmpfs:
@@ -70,3 +103,7 @@ volumes:
   rag-model-cache:
   agent-data:
   agent-cache:
+
+networks:
+  support-network:
+    driver: bridge

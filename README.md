@@ -113,7 +113,7 @@ the RAG package and create a separate environment for the ADK agent:
 ```powershell
 py -3.11 -m venv .venv-adk
 .\.venv-adk\Scripts\Activate.ps1
-pip install -e ".[adk]"
+pip install -e ".[dev,adk]"
 Copy-Item .env.example .env
 ```
 
@@ -128,17 +128,25 @@ For a local Ollama-backed session (no Google API key required), install the
 optional LiteLLM adapter and set these variables in the current PowerShell session:
 
 ```powershell
-pip install -e ".[adk,adk-local]"
+pip install -e ".[dev,adk,adk-local]"
 $env:GOOGLE_ADK_MODEL = "ollama_chat/llama3.2:latest"
 $env:OLLAMA_API_BASE = "http://localhost:11434"
 .\.venv-adk\Scripts\adk.exe web agents/
 ```
 
-The agent scaffold is in `agents/support_agent/`; its root router delegates
-knowledge questions to `knowledge_agent` and explicit escalation requests to
-`escalation_agent`. The knowledge specialist uses `rag_core` to retrieve grounded
-passages with citations and a no-answer fallback. The escalation specialist's
-`create_support_ticket` tool records explicitly requested
+The `agents/support_agent/` package contains:
+
+- `__init__.py`, which exports the ADK agent module for app discovery.
+- `agent.py`, which defines the root router and its `knowledge_agent` and
+  `escalation_agent` specialists.
+- `tools.py`, which exposes the ChromaDB-backed `search_knowledge_base` tool and
+  the local `create_support_ticket` logger.
+- `guardrails.py`, which defines grounding instructions and deterministic
+  `before_model_callback` / `before_tool_callback` handlers.
+
+The knowledge specialist uses `rag_core` to retrieve grounded passages, cite
+source filenames, and give a no-answer response when context is missing. The
+escalation specialist's `create_support_ticket` tool records explicitly requested
 escalations in the local JSONL file configured by `SUPPORT_TICKET_LOG` (default
 `data/support_tickets.jsonl`). This is a local log, not an external ticketing
 integration; the generated file is ignored by Git.
@@ -148,6 +156,28 @@ and phone numbers before model/tool calls and short-circuit detected
 instruction-override attempts. These pattern-based guardrails cover common
 jailbreak phrases; they are not a substitute for application-level access control
 or a comprehensive prompt-injection detector.
+
+### Week 2 Validation
+
+Run the unit tests and linter in the Python 3.11 ADK environment:
+
+```powershell
+.\.venv-adk\Scripts\python.exe -m pytest -q
+.\.venv-adk\Scripts\ruff.exe check src agents tests
+```
+
+To exercise routing in the browser, start `adk web agents/` using either the
+configured Gemini model or the local Ollama setup above, then open the URL printed
+by ADK. Start a new session and ask, for example, "Which identity providers does
+NovaCloud support?". In the Events or Traces panel, inspect the handoff from
+`support_agent` to `knowledge_agent` and the `search_knowledge_base` tool call,
+including its retrieved `source_filename`. The answer should be grounded in the
+retrieved passage and cite its source.
+
+The automated guardrail tests cover PII redaction and recognized prompt-injection
+blocking for both model requests and tool arguments. For a manual escalation test,
+ask to escalate an unresolved issue and verify that the tool reports a locally
+logged ticket; it does not submit to an external ticketing system.
 
 See [docs/framework_comparison.md](docs/framework_comparison.md) for a concise
 mapping of the same workflow to CrewAI and AutoGen.

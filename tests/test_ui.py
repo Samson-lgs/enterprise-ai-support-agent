@@ -9,7 +9,28 @@ import pytest
 
 pytest.importorskip("streamlit")
 
+import requests
 from streamlit.testing.v1 import AppTest
+
+
+def test_unreachable_local_agent_shows_configuration_guidance(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("AGENT_SERVICE_URL", "http://127.0.0.1:8002")
+
+    with patch(
+        "requests.post",
+        side_effect=requests.ConnectionError("connection refused"),
+    ):
+        app = AppTest.from_file(
+            Path(__file__).resolve().parents[1] / "ui" / "app.py"
+        ).run()
+        app.chat_input[0].set_value("Hi").run()
+
+    assert not app.exception
+    assert "Deploy the Agent and RAG APIs" in app.info[0].value
+    assert "AGENT_SERVICE_URL" in app.error[0].value
+    assert "HTTPConnectionPool" not in app.error[0].value
 
 
 def test_chat_displays_sources_and_tickets_and_submits_feedback() -> None:

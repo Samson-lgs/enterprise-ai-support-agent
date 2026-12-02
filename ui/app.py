@@ -3,10 +3,15 @@
 from __future__ import annotations
 
 import os
+from urllib.parse import urlsplit
 
 import requests
 import streamlit as st
 from streamlit.errors import StreamlitSecretNotFoundError
+
+
+def _is_local_url(url: str) -> bool:
+    return urlsplit(url).hostname in {"localhost", "127.0.0.1", "::1"}
 
 
 def _configured_url(name: str, default: str) -> str:
@@ -25,6 +30,7 @@ AGENT_SERVICE_URL = _configured_url(
     "AGENT_SERVICE_URL",
     "http://127.0.0.1:8002",
 )
+AGENT_SERVICE_IS_LOCAL = _is_local_url(AGENT_SERVICE_URL)
 
 QUICK_PROMPTS = (
     ("Identity & access", "Which identity providers does NovaCloud support?"),
@@ -495,6 +501,14 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
+if AGENT_SERVICE_IS_LOCAL:
+    st.info(
+        "Chat is configured for a local Agent API. On Streamlit Community Cloud, "
+        "localhost points to the hosted app—not your computer. Deploy the Agent "
+        "and RAG APIs, then set `AGENT_SERVICE_URL` and `RAG_SERVICE_URL` in "
+        "Manage app → Settings → Secrets."
+    )
+
 if not st.session_state.messages:
     st.markdown('<div class="quick-label">Pick a starting point</div>', unsafe_allow_html=True)
     prompt_columns = st.columns(3)
@@ -583,11 +597,24 @@ if prompt:
         )
         response.raise_for_status()
         chat_result = response.json()
-    except requests.RequestException as exc:
+    except requests.RequestException:
+        if AGENT_SERVICE_IS_LOCAL:
+            error_message = (
+                "The Agent API is not reachable at its local-only address. "
+                "On Streamlit Community Cloud, deploy the Agent and RAG APIs "
+                "and set `AGENT_SERVICE_URL` and `RAG_SERVICE_URL` in "
+                "Manage app → Settings → Secrets. For local development, "
+                "start the Agent API at the configured address."
+            )
+        else:
+            error_message = (
+                "The Agent API is temporarily unavailable. Use “Check service "
+                "status” in the sidebar, then try again."
+            )
         st.session_state.messages.append(
             {
                 "role": "assistant",
-                "content": f"Could not reach the Agent API: {exc}",
+                "content": error_message,
                 "error": True,
             }
         )

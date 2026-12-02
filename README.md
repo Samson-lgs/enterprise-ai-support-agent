@@ -181,3 +181,129 @@ logged ticket; it does not submit to an external ticketing system.
 
 See [docs/framework_comparison.md](docs/framework_comparison.md) for a concise
 mapping of the same workflow to CrewAI and AutoGen.
+
+## Week 3 Day 1: Microservices Scaffold
+
+The Week 3 scaffold separates retrieval, agent orchestration, and the UI:
+
+| Component | Location | Development port | Responsibility |
+| --- | --- | ---: | --- |
+| RAG API | `services/rag_service/` | 8001 | Owns knowledge retrieval and ChromaDB access |
+| Agent API | `services/agent_service/` | 8002 | Owns support-agent orchestration |
+| Streamlit UI | `ui/app.py` | 8501 | Provides support chat, source citations, escalation IDs, and feedback |
+
+The RAG API loads the Hugging Face embedding model and persistent ChromaDB
+collection once through FastAPI's lifespan handler. It exposes `GET /health`,
+`POST /ingest`, and `POST /retrieve`. The Agent API exposes `GET /health` and
+`POST /chat` plus `POST /feedback`, runs the ADK root agent with persistent
+sessions, and uses the RAG API over HTTP for knowledge search. Install the
+optional service dependencies in the Python 3.11 environment:
+
+```powershell
+pip install -e ".[dev,adk,services,ui]"
+```
+
+Run each command in its own PowerShell window from the repository root:
+
+```powershell
+.\.venv-adk\Scripts\python.exe -m uvicorn services.rag_service.main:app --host 127.0.0.1 --port 8001 --reload
+```
+
+```powershell
+.\.venv-adk\Scripts\python.exe -m uvicorn services.agent_service.main:app --host 127.0.0.1 --port 8002 --reload
+```
+
+```powershell
+.\.venv-adk\Scripts\streamlit.exe run ui/app.py --server.port 8501
+```
+
+Open `http://127.0.0.1:8501` to chat with the support agent. The UI uses
+`AGENT_SERVICE_URL`, which defaults to `http://127.0.0.1:8002`, and its sidebar
+can check both APIs using `RAG_SERVICE_URL` and `AGENT_SERVICE_URL`. Check each
+API directly at `http://127.0.0.1:8001/health` and
+`http://127.0.0.1:8002/health`; FastAPI's interactive API docs are available at
+each service's `/docs` path.
+
+Assistant replies include citations from retrieved passages and any generated
+escalation ticket IDs. Thumbs-up/down feedback is posted to `POST /feedback` with
+the chat session and response turn IDs. The Agent API appends ratings to
+`SUPPORT_FEEDBACK_LOG` (default `data/support_feedback.jsonl`); the generated
+file is ignored by Git.
+
+Both APIs return an `X-Process-Time` response header with the request duration.
+The Agent API limits its outbound RAG and Slack HTTP requests to five seconds;
+timeouts are returned as JSON `504` responses and other upstream HTTP failures as
+JSON `502` responses when they propagate to the API. Slack notification failures
+are reported in the ticket result without taking down the service.
+
+`POST /ingest` accepts a JSON `documents` array with `source_filename`, `content`,
+and optional `section` fields. It chunks the submitted text with the shared
+`rag_core` tokenizer and stores chunks with source metadata. `chunk_size` and
+`chunk_overlap` are optional request fields. `POST /retrieve` accepts a `query`,
+optional `k` (1-20), and optional `source_filename`, `section`, or `doc_type`
+filters; its results include each passage, citation metadata, and ChromaDB score.
+Both request schemas reject unknown fields and enforce types, lengths, and
+numeric bounds.
+
+Example requests from PowerShell:
+
+```powershell
+$body = @{
+    documents = @(@{
+        source_filename = "vpn_policy.md"
+        section = "Remote Access"
+        content = "Employees connect to the company VPN using the managed client."
+    })
+} | ConvertTo-Json -Depth 4
+Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8001/ingest" -ContentType "application/json" -Body $body
+
+$query = @{ query = "How do employees connect to the VPN?"; k = 3 } | ConvertTo-Json
+Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8001/retrieve" -ContentType "application/json" -Body $query
+```
+
+### Week 3 Day 3-4: Agent Orchestrator and Slack Webhook
+
+The Agent API wraps the Week 2 ADK agent tree. Its knowledge tool calls the RAG
+API at `RAG_SERVICE_URL` using a shared `httpx.AsyncClient`; the default URL is
+`http://127.0.0.1:8001`. Chat sessions persist in the SQLite database configured
+by `ADK_SESSION_DB_URL` by default. Set `GOOGLE_API_KEY` for Gemini or use the
+existing Ollama model configuration.
+
+To notify Slack for escalations, create an Incoming Webhook in your Slack
+workspace and put its URL in the ignored local `.env` file:
+
+```dotenv
+SLACK_INCOMING_WEBHOOK_URL=https://hooks.slack.com/services/your/workspace/webhook
+```
+
+The Agent API always logs explicitly requested tickets locally. When the Slack
+URL is configured, it also posts the ticket ID, title, and priority; the ticket
+description is not sent. The tool reports `webhook_status` as `delivered`,
+`failed`, or `not_configured`, and the agent must not claim Slack was notified
+unless delivery succeeded. No real webhook is sent by tests.
+
+Start the Agent API using the Week 3 command above, then submit a chat request:
+
+```powershell
+$chat = @{ message = "Which identity providers does NovaCloud support?" } | ConvertTo-Json
+$reply = Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8002/chat" -ContentType "application/json" -Body $chat
+$reply
+
+$followup = @{ message = "Can you explain the SSO setup?"; session_id = $reply.session_id } | ConvertTo-Json
+Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8002/chat" -ContentType "application/json" -Body $followup
+```
+
+For an escalation test, configure the Slack webhook only in your local
+environment, explicitly request human support, and check the returned ticket
+status and Slack channel. The tool's local JSONL record is written regardless
+of Slack delivery.
+
+### Week 3 Day 7: Async API Tests
+
+The service tests use `httpx.AsyncClient` with FastAPI's ASGI transport to
+exercise RAG health/retrieval, agent health/chat, and the generated Swagger
+documentation at `/docs`. Run them in the Python 3.11 environment:
+
+```powershell
+.\.venv-adk\Scripts\python.exe -m pytest -q tests/test_services.py
+```

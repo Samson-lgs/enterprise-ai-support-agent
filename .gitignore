@@ -43,6 +43,8 @@ htmlcov/
 # Local vector database persistence
 data/chroma_db/
 data/support_tickets.jsonl
+data/support_feedback.jsonl
+data/agent_sessions.db*
 .chroma/
 *.sqlite3
 

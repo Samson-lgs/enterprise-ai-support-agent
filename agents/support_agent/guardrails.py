@@ -84,9 +84,11 @@ before logging an escalation. Collect only a concise issue summary and relevant
 troubleshooting details; do not include credentials, secrets, or unnecessary
 personal information.
 
-The tool records an escalation in a local JSONL file only. It does not submit a
-ticket to an external ticketing system. Clearly tell the user that the escalation
-was logged locally and do not imply that a human has been notified.
+The tool always records an escalation in a local JSONL file and may also send a
+minimal notification to a configured Slack incoming webhook. Report its
+webhook_status accurately: only say Slack was notified when it is "delivered".
+If the webhook is not configured or delivery fails, clearly tell the user the
+ticket was only logged locally and do not imply that a human has been notified.
 """
 
 PII_REDACTION_EMAIL = "[REDACTED_EMAIL]"

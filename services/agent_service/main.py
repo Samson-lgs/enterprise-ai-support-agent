@@ -1,0 +1,335 @@
+"""FastAPI application for Google ADK orchestration."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+from collections.abc import Callable, Mapping
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+from time import perf_counter
+from typing import Literal
+from uuid import uuid4
+
+import httpx
+from dotenv import load_dotenv
+from fastapi import FastAPI, HTTPException, Request
+from google.adk.agents import Agent
+from google.adk.runners import Runner
+from google.adk.sessions.base_session_service import BaseSessionService
+from google.adk.sessions.database_session_service import DatabaseSessionService
+from google.genai import types
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.engine import make_url
+
+APP_NAME = "enterprise_support_agent"
+API_USER_ID = "support-api"
+
+AgentFactory = Callable[[httpx.AsyncClient, str, str | None], Agent]
+SessionServiceFactory = Callable[[], BaseSessionService]
+RunnerFactory = Callable[[Agent, BaseSessionService], Runner]
+HttpClientFactory = Callable[..., httpx.AsyncClient]
+
+
+class APIModel(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        strict=True,
+        str_strip_whitespace=True,
+    )
+
+
+class ChatRequest(APIModel):
+    message: str = Field(min_length=1, max_length=4000)
+    session_id: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=128,
+        pattern=r"^[A-Za-z0-9_-]+$",
+    )
+
+
+class ChatCitation(APIModel):
+    source_filename: str
+    section: str
+    chunk_id: str
+
+
+class ChatResponse(APIModel):
+    session_id: str
+    turn_id: str
+    answer: str
+    citations: list[ChatCitation] = Field(default_factory=list)
+    ticket_ids: list[str] = Field(default_factory=list)
+
+
+class FeedbackRequest(APIModel):
+    session_id: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")
+    turn_id: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")
+    rating: Literal["up", "down"]
+
+
+class FeedbackResponse(APIModel):
+    status: Literal["ok"]
+    feedback_id: str
+    rating: Literal["up", "down"]
+
+
+class HealthResponse(APIModel):
+    service: Literal["agent_service"]
+    status: Literal["ok"]
+    ready: bool
+    slack_webhook_configured: bool
+
+
+def _function_result(response: object) -> Mapping[str, object]:
+    if not isinstance(response, dict):
+        return {}
+    output = response.get("output")
+    if isinstance(output, dict):
+        return output
+    return response
+
+
+def _append_feedback(feedback_id: str, payload: FeedbackRequest) -> None:
+    record = {
+        "feedback_id": feedback_id,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "session_id": payload.session_id,
+        "turn_id": payload.turn_id,
+        "rating": payload.rating,
+    }
+    log_path = Path(os.getenv("SUPPORT_FEEDBACK_LOG", "data/support_feedback.jsonl"))
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    with log_path.open("a", encoding="utf-8") as feedback_file:
+        feedback_file.write(json.dumps(record) + "\n")
+
+
+def _create_session_service() -> DatabaseSessionService:
+    db_url = os.getenv(
+        "ADK_SESSION_DB_URL",
+        "sqlite+aiosqlite:///data/agent_sessions.db",
+    )
+    parsed_url = make_url(db_url)
+    if parsed_url.get_backend_name() == "sqlite" and parsed_url.database not in (
+        None,
+        ":memory:",
+    ):
+        Path(parsed_url.database).parent.mkdir(parents=True, exist_ok=True)
+    return DatabaseSessionService(db_url=db_url)
+
+
+def _build_agent(
+    client: httpx.AsyncClient,
+    rag_service_url: str,
+    slack_webhook_url: str | None,
+) -> Agent:
+    from agents.support_agent.agent import build_support_agent
+    from agents.support_agent.tools import (
+        make_rag_service_search_tool,
+        make_slack_ticket_tool,
+    )
+
+    return build_support_agent(
+        search_tool=make_rag_service_search_tool(client, rag_service_url),
+        ticket_tool=make_slack_ticket_tool(client, slack_webhook_url),
+    )
+
+
+def create_app(
+    *,
+    agent_factory: AgentFactory | None = None,
+    session_service_factory: SessionServiceFactory | None = None,
+    runner_factory: RunnerFactory | None = None,
+    http_client_factory: HttpClientFactory | None = None,
+) -> FastAPI:
+    load_dotenv()
+    create_agent = agent_factory or _build_agent
+    create_session_service = session_service_factory or _create_session_service
+    create_runner = runner_factory or (
+        lambda agent, session_service: Runner(
+            agent=agent,
+            app_name=APP_NAME,
+            session_service=session_service,
+        )
+    )
+    create_http_client = http_client_factory or httpx.AsyncClient
+    rag_service_url = os.getenv(
+        "RAG_SERVICE_URL",
+        "http://127.0.0.1:8001",
+    ).rstrip("/")
+    slack_webhook_url = os.getenv("SLACK_INCOMING_WEBHOOK_URL", "").strip() or None
+
+    @asynccontextmanager
+    async def lifespan(application: FastAPI):
+        client = create_http_client(timeout=httpx.Timeout(5.0))
+        session_service: BaseSessionService | None = None
+        try:
+            session_service = create_session_service()
+            if isinstance(session_service, DatabaseSessionService):
+                await session_service.prepare_tables()
+            agent = create_agent(client, rag_service_url, slack_webhook_url)
+            application.state.session_service = session_service
+            application.state.runner = create_runner(agent, session_service)
+            application.state.http_client = client
+            yield
+        finally:
+            application.state.runner = None
+            application.state.session_service = None
+            await client.aclose()
+            if isinstance(session_service, DatabaseSessionService):
+                await session_service.db_engine.dispose()
+
+    service = FastAPI(
+        title="Enterprise Support Agent Service",
+        description="HTTP orchestration API for the Google ADK support agent.",
+        version="0.1.0",
+        lifespan=lifespan,
+    )
+
+    @service.middleware("http")
+    async def add_process_time_header(request: Request, call_next):
+        started_at = perf_counter()
+        response = await call_next(request)
+        response.headers["X-Process-Time"] = f"{perf_counter() - started_at:.6f}"
+        return response
+
+    @service.get("/health", response_model=HealthResponse, tags=["health"])
+    def health(request: Request) -> HealthResponse:
+        """Return readiness status without exposing webhook credentials."""
+        return HealthResponse(
+            service="agent_service",
+            status="ok",
+            ready=request.app.state.runner is not None,
+            slack_webhook_configured=slack_webhook_url is not None,
+        )
+
+    @service.post("/chat", response_model=ChatResponse, tags=["chat"])
+    async def chat(payload: ChatRequest, request: Request) -> ChatResponse:
+        """Run one conversational turn through the ADK root agent."""
+        session_service: BaseSessionService = request.app.state.session_service
+        runner: Runner = request.app.state.runner
+        session_id = payload.session_id or uuid4().hex
+
+        if payload.session_id is None:
+            await session_service.create_session(
+                app_name=APP_NAME,
+                user_id=API_USER_ID,
+                session_id=session_id,
+            )
+        else:
+            session = await session_service.get_session(
+                app_name=APP_NAME,
+                user_id=API_USER_ID,
+                session_id=session_id,
+            )
+            if session is None:
+                raise HTTPException(status_code=404, detail="Session not found")
+
+        final_text: str | None = None
+        citations: dict[tuple[str, str, str], ChatCitation] = {}
+        ticket_ids: list[str] = []
+        turn_id = uuid4().hex
+        try:
+            async for event in runner.run_async(
+                user_id=API_USER_ID,
+                session_id=session_id,
+                new_message=types.Content(
+                    role="user",
+                    parts=[types.Part(text=payload.message)],
+                ),
+            ):
+                if event.content is None:
+                    continue
+                if event.is_final_response():
+                    text_parts = [
+                        part.text for part in event.content.parts or [] if part.text
+                    ]
+                    final_text = "\n".join(text_parts).strip()
+                for part in event.content.parts or []:
+                    function_response = part.function_response
+                    if function_response is None:
+                        continue
+                    result = _function_result(function_response.response)
+                    if function_response.name == "search_knowledge_base":
+                        raw_results = result.get("results")
+                        if not isinstance(raw_results, list):
+                            continue
+                        for item in raw_results:
+                            if not isinstance(item, dict):
+                                continue
+                            source_filename = item.get("source_filename")
+                            section = item.get("section")
+                            chunk_id = item.get("chunk_id")
+                            if (
+                                not isinstance(source_filename, str)
+                                or not isinstance(section, str)
+                                or not isinstance(chunk_id, str)
+                                or not source_filename
+                                or not section
+                                or not chunk_id
+                            ):
+                                continue
+                            key = (source_filename, section, chunk_id)
+                            citations[key] = ChatCitation(
+                                source_filename=source_filename,
+                                section=section,
+                                chunk_id=chunk_id,
+                            )
+                    elif function_response.name == "create_support_ticket":
+                        ticket_id = result.get("ticket_id")
+                        if isinstance(ticket_id, str) and ticket_id not in ticket_ids:
+                            ticket_ids.append(ticket_id)
+        except httpx.TimeoutException as exc:
+            raise HTTPException(
+                status_code=504,
+                detail="A dependent service timed out",
+            ) from exc
+        except httpx.HTTPError as exc:
+            raise HTTPException(
+                status_code=502,
+                detail="A dependent service request failed",
+            ) from exc
+
+        if not final_text:
+            raise HTTPException(
+                status_code=502,
+                detail="The support agent did not return a final text response",
+            )
+        return ChatResponse(
+            session_id=session_id,
+            turn_id=turn_id,
+            answer=final_text,
+            citations=list(citations.values()),
+            ticket_ids=ticket_ids,
+        )
+
+    @service.post("/feedback", response_model=FeedbackResponse, tags=["feedback"])
+    async def feedback(
+        payload: FeedbackRequest,
+        request: Request,
+    ) -> FeedbackResponse:
+        """Persist a thumbs-up or thumbs-down rating for a completed session."""
+        session_service: BaseSessionService = request.app.state.session_service
+        session = await session_service.get_session(
+            app_name=APP_NAME,
+            user_id=API_USER_ID,
+            session_id=payload.session_id,
+        )
+        if session is None:
+            raise HTTPException(status_code=404, detail="Session not found")
+
+        feedback_id = uuid4().hex
+        await asyncio.to_thread(_append_feedback, feedback_id, payload)
+        return FeedbackResponse(
+            status="ok",
+            feedback_id=feedback_id,
+            rating=payload.rating,
+        )
+
+    return service
+
+
+app = create_app()

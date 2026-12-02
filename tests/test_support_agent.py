@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 
 import pytest
+
+pytest.importorskip("google.adk")
+
+import httpx
 from langchain_core.documents import Document
 
 from agents.support_agent import tools
@@ -96,6 +101,124 @@ def test_create_support_ticket_appends_local_jsonl_record(
     assert "not been submitted to an external" in result["message"]
 
 
+def test_rag_service_tool_uses_async_http_and_returns_passages() -> None:
+    requests: list[httpx.Request] = []
+    passage = {
+        "content": "Use the company identity portal.",
+        "source_filename": "identity.md",
+        "section": "Identity",
+        "chunk_id": "identity.md::c0",
+        "score": 0.125,
+    }
+
+    def handle_request(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(200, json={"results": [passage]})
+
+    async def run_tool() -> dict[str, object]:
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(handle_request)
+        ) as client:
+            search_tool = tools.make_rag_service_search_tool(
+                client,
+                "http://rag-service:8001/",
+            )
+            return await search_tool("identity portal", 2)
+
+    result = asyncio.run(run_tool())
+
+    assert result == {"results": [passage]}
+    assert requests[0].method == "POST"
+    assert str(requests[0].url) == "http://rag-service:8001/retrieve"
+    assert json.loads(requests[0].content) == {
+        "query": "identity portal",
+        "k": 2,
+    }
+
+
+def test_slack_ticket_tool_sends_minimal_payload_and_logs_ticket(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    log_path = tmp_path / "support.jsonl"
+    monkeypatch.setenv("SUPPORT_TICKET_LOG", str(log_path))
+    requests: list[httpx.Request] = []
+
+    def handle_request(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(200, text="ok")
+
+    async def run_tool() -> dict[str, str]:
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(handle_request)
+        ) as client:
+            ticket_tool = tools.make_slack_ticket_tool(
+                client,
+                "https://hooks.slack.com/services/test/webhook",
+            )
+            return await ticket_tool(
+                "MFA recovery help",
+                "Private troubleshooting details.",
+                "high",
+            )
+
+    result = asyncio.run(run_tool())
+    payload = json.loads(requests[0].content)
+    ticket_record = json.loads(log_path.read_text(encoding="utf-8").splitlines()[0])
+
+    assert result["webhook_status"] == "delivered"
+    assert result["ticket_id"] == ticket_record["ticket_id"]
+    assert "MFA recovery help" in payload["text"]
+    assert "high" in payload["text"]
+    assert "Private troubleshooting details." not in payload["text"]
+
+
+def test_slack_ticket_tool_reports_delivery_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    log_path = tmp_path / "support.jsonl"
+    monkeypatch.setenv("SUPPORT_TICKET_LOG", str(log_path))
+
+    def handle_request(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(503, text="service unavailable")
+
+    async def run_tool() -> dict[str, str]:
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(handle_request)
+        ) as client:
+            ticket_tool = tools.make_slack_ticket_tool(
+                client,
+                "https://hooks.slack.com/services/test/webhook",
+            )
+            return await ticket_tool("MFA recovery help", "Details.", "normal")
+
+    result = asyncio.run(run_tool())
+
+    assert result["status"] == "logged_locally"
+    assert result["webhook_status"] == "failed"
+    assert log_path.exists()
+
+
+def test_slack_ticket_tool_explicitly_reports_unconfigured_webhook(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    log_path = tmp_path / "support.jsonl"
+    monkeypatch.setenv("SUPPORT_TICKET_LOG", str(log_path))
+
+    async def run_tool() -> dict[str, str]:
+        async with httpx.AsyncClient() as client:
+            ticket_tool = tools.make_slack_ticket_tool(client, None)
+            return await ticket_tool("MFA recovery help", "Details.", "normal")
+
+    result = asyncio.run(run_tool())
+
+    assert result["status"] == "logged_locally"
+    assert result["webhook_status"] == "not_configured"
+    assert "not configured" in result["message"]
+
+
 @pytest.mark.parametrize(
     ("title", "description", "priority", "message"),
     [
@@ -124,7 +247,6 @@ def test_create_support_ticket_rejects_invalid_input(
 
 
 def test_support_agent_has_rag_tool_and_grounding_instructions() -> None:
-    pytest.importorskip("google.adk")
     from agents.support_agent.agent import root_agent
     from agents.support_agent.guardrails import (
         ESCALATION_AGENT_INSTRUCTION,
@@ -149,7 +271,8 @@ def test_support_agent_has_rag_tool_and_grounding_instructions() -> None:
     assert "Delegate questions" in SUPPORT_AGENT_INSTRUCTION
     assert "answer only from its retrieved results" in KNOWLEDGE_AGENT_INSTRUCTION.lower()
     assert "explicitly requests human support" in ESCALATION_AGENT_INSTRUCTION.lower()
-    assert "local jsonl file only" in ESCALATION_AGENT_INSTRUCTION.lower()
+    assert "local jsonl file" in ESCALATION_AGENT_INSTRUCTION.lower()
+    assert "webhook_status" in ESCALATION_AGENT_INSTRUCTION
     assert root_agent.before_model_callback is before_model_callback
     assert root_agent.before_tool_callback is before_tool_callback
     assert all(

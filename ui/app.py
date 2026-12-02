@@ -1,0 +1,136 @@
+"""Streamlit chat interface for the enterprise support services."""
+
+from __future__ import annotations
+
+import os
+
+import requests
+import streamlit as st
+
+AGENT_SERVICE_URL = os.getenv(
+    "AGENT_SERVICE_URL",
+    "http://127.0.0.1:8002",
+).rstrip("/")
+
+st.set_page_config(page_title="Enterprise AI Support")
+st.title("Enterprise AI Support")
+st.caption("Ask a support question, review its sources, and rate the response.")
+
+if "messages" not in st.session_state:
+    st.session_state.messages = []
+if "session_id" not in st.session_state:
+    st.session_state.session_id = None
+
+with st.sidebar:
+    st.subheader("Services")
+    if st.button("Check service status"):
+        services = (
+            (
+                "RAG service",
+                os.getenv("RAG_SERVICE_URL", "http://127.0.0.1:8001").rstrip("/"),
+            ),
+            ("Agent service", AGENT_SERVICE_URL),
+        )
+        for name, base_url in services:
+            try:
+                response = requests.get(f"{base_url}/health", timeout=3)
+                response.raise_for_status()
+                status = response.json()
+            except requests.RequestException as exc:
+                st.error(f"{name} is unavailable: {exc}")
+            else:
+                if status.get("status") == "ok":
+                    st.success(f"{name} is available.")
+                else:
+                    st.warning(f"{name} returned an unexpected health response.")
+
+    if st.button("New conversation"):
+        st.session_state.messages = []
+        st.session_state.session_id = None
+        st.rerun()
+
+for message in st.session_state.messages:
+    with st.chat_message(message["role"]):
+        if message.get("error"):
+            st.error(message["content"])
+            continue
+
+        st.markdown(message["content"])
+        if message["role"] != "assistant":
+            continue
+
+        citations = message.get("citations", [])
+        if citations:
+            with st.expander("Retrieved sources"):
+                for citation in citations:
+                    st.write(
+                        f"{citation['source_filename']} — {citation['section']} "
+                        f"({citation['chunk_id']})"
+                    )
+
+        ticket_ids = message.get("ticket_ids", [])
+        if ticket_ids:
+            st.success(f"Escalation ticket: {', '.join(ticket_ids)}")
+
+        turn_id = message.get("turn_id")
+        session_id = message.get("session_id")
+        if turn_id and session_id:
+            if message.get("feedback_submitted"):
+                st.caption("Thanks — your feedback was recorded.")
+            else:
+                rating = st.feedback("thumbs", key=f"feedback_{turn_id}")
+                if rating is not None:
+                    rating_value = "up" if rating == 1 else "down"
+                    try:
+                        feedback_response = requests.post(
+                            f"{AGENT_SERVICE_URL}/feedback",
+                            json={
+                                "session_id": session_id,
+                                "turn_id": turn_id,
+                                "rating": rating_value,
+                            },
+                            timeout=5,
+                        )
+                        feedback_response.raise_for_status()
+                    except requests.RequestException as exc:
+                        st.error(f"Could not record feedback: {exc}")
+                    else:
+                        message["feedback_submitted"] = True
+                        st.caption("Thanks — your feedback was recorded.")
+
+prompt = st.chat_input("Ask a support question")
+if prompt:
+    st.session_state.messages.append({"role": "user", "content": prompt})
+    payload = {"message": prompt}
+    if st.session_state.session_id:
+        payload["session_id"] = st.session_state.session_id
+
+    try:
+        response = requests.post(
+            f"{AGENT_SERVICE_URL}/chat",
+            json=payload,
+            timeout=60,
+        )
+        response.raise_for_status()
+        chat_result = response.json()
+    except requests.RequestException as exc:
+        st.session_state.messages.append(
+            {
+                "role": "assistant",
+                "content": f"Could not reach the Agent API: {exc}",
+                "error": True,
+            }
+        )
+    else:
+        st.session_state.session_id = chat_result["session_id"]
+        st.session_state.messages.append(
+            {
+                "role": "assistant",
+                "content": chat_result["answer"],
+                "session_id": chat_result["session_id"],
+                "turn_id": chat_result["turn_id"],
+                "citations": chat_result["citations"],
+                "ticket_ids": chat_result["ticket_ids"],
+            }
+        )
+    st.rerun()

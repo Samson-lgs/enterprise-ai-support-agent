@@ -1,0 +1,56 @@
+"""Streamlit chat and feedback UI tests."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+import pytest
+
+pytest.importorskip("streamlit")
+
+from streamlit.testing.v1 import AppTest
+
+
+def test_chat_displays_sources_and_tickets_and_submits_feedback() -> None:
+    chat_response = Mock()
+    chat_response.json.return_value = {
+        "session_id": "session-1",
+        "turn_id": "turn-1",
+        "answer": "Example answer",
+        "citations": [
+            {
+                "source_filename": "policy.md",
+                "section": "Access",
+                "chunk_id": "policy.md::c0",
+            }
+        ],
+        "ticket_ids": ["SUP-123"],
+    }
+
+    with patch("requests.post", side_effect=[chat_response, Mock()]) as post:
+        app = AppTest.from_file(
+            Path(__file__).resolve().parents[1] / "ui" / "app.py"
+        ).run()
+        app.chat_input[0].set_value("How do I sign in?").run()
+
+        assert not app.exception
+        assert len(app.expander) == 1
+        assert app.success[0].value == "Escalation ticket: SUP-123"
+        assert app.session_state["messages"][1]["citations"][0]["source_filename"] == (
+            "policy.md"
+        )
+        assert len(app.feedback) == 1
+
+        app.feedback[0].set_value(1).run()
+
+    assert not app.exception
+    assert post.call_args_list[0].kwargs["json"] == {
+        "message": "How do I sign in?"
+    }
+    assert post.call_args_list[1].args[0].endswith("/feedback")
+    assert post.call_args_list[1].kwargs["json"] == {
+        "session_id": "session-1",
+        "turn_id": "turn-1",
+        "rating": "up",
+    }

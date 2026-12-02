@@ -281,6 +281,11 @@ In Community Cloud, create an app from this public repository, choose the
 frontend can render on its own, but chat and service checks require separately
 hosted Agent and RAG APIs. Add their reachable HTTPS URLs in the app's Secrets:
 
+Current public frontend preview: [Orbit on Streamlit Community
+Cloud](https://enterprise-ai-support-agent-hbhzker88sr4tfqeyxnyvn.streamlit.app/).
+This deployment does not include the Agent or RAG backend, so chat is not
+connected yet.
+
 ```toml
 AGENT_SERVICE_URL = "https://<agent-api-host>"
 RAG_SERVICE_URL = "https://<rag-api-host>"

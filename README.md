@@ -369,3 +369,41 @@ Run the focused resilience tests with:
 ```powershell
 .\.venv-adk\Scripts\python.exe -m pytest -q tests/test_agent_resilience.py tests/test_rag_retries.py
 ```
+
+## Week 4 Day 2–3: Multi-stage API containers
+
+The RAG and Agent APIs have separate multi-stage Dockerfiles based on
+`python:3.12-slim`. Builder stages build wheels and install only the dependencies
+needed by each API; runtime stages copy those packages into non-root images.
+Their Docker health checks require `/health` to report the service as ready.
+Both images use the official CPU-only PyTorch wheel to avoid bundling CUDA
+libraries for these CPU-based services.
+The root `.dockerignore` excludes local data, virtual environments, tests, and
+environment files so they are not sent in the build context.
+
+Copy `.env.example` to `.env` and set `GOOGLE_API_KEY` before sending chat
+requests to the Gemini model. Build and start Redis plus both API containers:
+
+```powershell
+docker compose up --build -d
+docker compose ps
+```
+
+The first RAG-service start downloads the embedding model; wait for both APIs
+to report `healthy` before using them. Check readiness and the generated API
+documentation at:
+
+- RAG API: `http://127.0.0.1:8001/health` and `http://127.0.0.1:8001/docs`
+- Agent API: `http://127.0.0.1:8002/health` and `http://127.0.0.1:8002/docs`
+
+Compose connects the Agent API to Redis and the RAG API over a private Docker
+network. The host ports bind to loopback only. Chroma data, the downloaded
+embedding model, and agent session/feedback files use named volumes. The
+containers run as UID 10001 with a read-only root filesystem, a temporary
+filesystem for `/tmp`, dropped Linux capabilities, and `no-new-privileges`.
+The Streamlit UI remains a local process and can connect to the Agent API on
+port 8002.
+
+To use a host Ollama instance from the Agent container, set
+`GOOGLE_ADK_MODEL=ollama_chat/llama3.2:latest` and configure
+`OLLAMA_API_BASE_DOCKER=http://host.docker.internal:11434` in `.env`.

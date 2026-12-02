@@ -3,8 +3,70 @@ services:
     image: redis:7-alpine
     ports:
       - "127.0.0.1:6379:6379"
+    restart: unless-stopped
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       timeout: 3s
       retries: 5
+
+  rag-service:
+    image: enterprise-ai-support-agent/rag-service:local
+    build:
+      context: .
+      dockerfile: services/rag_service/Dockerfile
+    ports:
+      - "127.0.0.1:8001:8001"
+    volumes:
+      - rag-data:/app/data
+      - rag-model-cache:/home/app/.cache
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=64m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    restart: unless-stopped
+
+  agent-service:
+    image: enterprise-ai-support-agent/agent-service:local
+    build:
+      context: .
+      dockerfile: services/agent_service/Dockerfile
+    ports:
+      - "127.0.0.1:8002:8002"
+    environment:
+      GOOGLE_API_KEY: "${GOOGLE_API_KEY:-}"
+      GOOGLE_ADK_MODEL: "${GOOGLE_ADK_MODEL:-gemini-3.5-flash}"
+      OLLAMA_API_BASE: "${OLLAMA_API_BASE_DOCKER:-http://host.docker.internal:11434}"
+      RAG_SERVICE_URL: http://rag-service:8001
+      REDIS_URL: redis://redis:6379/0
+      LLM_CACHE_TTL_SECONDS: "${LLM_CACHE_TTL_SECONDS:-300}"
+      ADK_SESSION_DB_URL: sqlite+aiosqlite:////app/data/agent_sessions.db
+      SUPPORT_FEEDBACK_LOG: /app/data/support_feedback.jsonl
+      SUPPORT_TICKET_LOG: /app/data/support_tickets.jsonl
+    depends_on:
+      rag-service:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - agent-data:/app/data
+      - agent-cache:/home/app/.cache
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=64m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    restart: unless-stopped
+
+volumes:
+  rag-data:
+  rag-model-cache:
+  agent-data:
+  agent-cache:

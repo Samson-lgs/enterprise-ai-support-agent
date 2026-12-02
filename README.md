@@ -307,3 +307,26 @@ documentation at `/docs`. Run them in the Python 3.11 environment:
 ```powershell
 .\.venv-adk\Scripts\python.exe -m pytest -q tests/test_services.py
 ```
+
+### Microservices Design Principles: Interview Notes
+
+| Component | Port | Responsibility | Production rationale |
+| --- | ---: | --- | --- |
+| RAG service (`rag_service`) | 8001 | Ingest and chunk documents, embed them, and retrieve from ChromaDB | Embedding and vector-search workloads can be scaled independently from chat traffic. The embedding model and collection are initialized once per process through FastAPI lifespan. |
+| Agent service (`agent_service`) | 8002 | Apply ADK routing and guardrails, call the RAG API, run the LLM, and handle escalation | Keeps orchestration behind a JSON API. It uses async request handling and a shared HTTPX client with five-second upstream timeouts. |
+| Streamlit UI (`ui`) | 8501 | Present chat, citations, ticket IDs, and feedback controls | Separates presentation from business logic; chat and ratings go through the Agent API rather than accessing ChromaDB directly. |
+| Health and OpenAPI | Both APIs | Expose `/health` and `/docs` | Supports local readiness checks, QA, and integration with deployment probes. Responses also include `X-Process-Time`. |
+
+The Agent API does not keep conversation state in process memory: ADK sessions
+are persisted through `DatabaseSessionService`. The development default is a
+local SQLite file, so a multi-replica production deployment should use a shared
+database such as PostgreSQL. Likewise, independently scaling the RAG service
+requires shared durable vector storage rather than relying on a replica-local
+Chroma directory.
+
+Escalations are written to the local JSONL ticket log; Slack notification is
+optional and reports delivery status. This repository does not currently
+integrate Jira. The health endpoints and local SQLite/Chroma settings demonstrate
+the service boundaries, but production deployments still need shared storage,
+authentication, observability, and deployment-specific readiness/liveness
+probes.

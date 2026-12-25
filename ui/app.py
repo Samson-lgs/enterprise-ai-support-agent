@@ -79,6 +79,7 @@ if role == "Admin":
         days = st.radio("Daily trends · IST", (7, 30), format_func=lambda n: f"{n} days", horizontal=True)
         st.caption("History starts when tracking begins. Today is partial. Totals cover all time.")
         st.button("Refresh dashboard")
+        reports = {}
         for column, name, base in zip(st.columns(2), ("Agent", "Knowledge base"), (
             AGENT_SERVICE_URL, os.getenv("RAG_SERVICE_URL", "http://127.0.0.1:8001").rstrip("/")
         )):
@@ -102,6 +103,7 @@ if role == "Admin":
                     st.metric("Successful indexing requests", data["indexed"])
                     st.metric("Failed indexing requests", data["failed"])
                 if data.get("daily"):
+                    reports[name] = data["daily"]
                     import pandas as pd
 
                     frame = pd.DataFrame(data["daily"]).rename(columns={
@@ -116,6 +118,21 @@ if role == "Admin":
                             st.scatter_chart(frame, x="Date", y="Success %")
                         else:
                             st.info("No indexing attempts in this period.")
+
+        if len(reports) == 2:
+            from services.reports import export_reports
+
+            try:
+                csv_bytes, pdf_bytes = export_reports(reports["Agent"], reports["Knowledge base"], days)
+            except (ValueError, KeyError, TypeError):
+                st.warning("Report unavailable. Refresh the dashboard.")
+            else:
+                left, right = st.columns(2)
+                filename = f"support-analytics-{days}d"
+                left.download_button("Download CSV", csv_bytes, filename + ".csv", "text/csv", on_click="ignore")
+                right.download_button("Download PDF", pdf_bytes, filename + ".pdf", "application/pdf", on_click="ignore")
+        else:
+            st.caption("Downloads require daily data from both services.")
 
 with st.sidebar:
     with st.expander("Agent memory"):

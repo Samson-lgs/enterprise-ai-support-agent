@@ -37,6 +37,9 @@ def install_access(service, *, rag=False):
     from fastapi import Request
     from fastapi.responses import JSONResponse
     from services import alert_queue
+    if os.getenv("SUPPORT_ENV", "").lower() == "production":
+        if not os.getenv("SUPPORT_ALLOWED_SUBJECTS", "").strip():
+            raise ValueError("Production requires an explicit subject allowlist")
     if not any(k in os.environ for k in (
         "SUPPORT_GATEWAY_KEY", "SUPPORT_OIDC_ISSUER", "SUPPORT_ALLOWED_SUBJECTS",
         "SUPPORT_ADMIN_SUBJECTS", "SUPPORT_AGENT_SUBJECTS",
@@ -184,9 +187,17 @@ def install_access(service, *, rag=False):
 
     audit = logging.getLogger("support.access")
 
+    @service.get("/ready", include_in_schema=False)
+    async def readiness():
+        resource = "vectorstore" if rag else "runner"
+        ready = getattr(service.state, resource, None) is not None
+        return JSONResponse({"ready": ready}, status_code=200 if ready else 503)
+
     @service.middleware("http")
     async def authorize(request, call_next):
         path = request.scope["path"]
+        if path == "/ready" and request.method == "GET":
+            return await call_next(request)
         supplied = request.headers.get("X-Support-Gateway", "")
         if not secrets.compare_digest(supplied.encode(), gateway.encode()):
             return JSONResponse({"detail": "Unauthorized"}, status_code=401)

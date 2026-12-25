@@ -411,19 +411,36 @@ To use a host Ollama instance from the Agent container, set
 ## Optional enterprise sign-in
 
 Install the UI extra and expose only Streamlit over HTTPS. Keep Agent and RAG on
-a private network restricted to trusted services. RAG has no login checks and
-its document index is shared. Leave PDF upload disabled for read-only users.
+a private network restricted to trusted services. The RAG document index is shared. Leave PDF upload disabled for read-only users.
 
 Set SUPPORT_OIDC_ISSUER to the exact HTTPS issuer and SUPPORT_GATEWAY_KEY to
-the same random secret (at least 32 random bytes encoded as hex) on both UI
-and Agent. Configure SUPPORT_ALLOWED_SUBJECTS on the UI with comma-separated
-OIDC subject IDs for that issuer. Removing both mode variables restores local
-development mode without authentication. Enforce these settings in deployment.
+the same random secret (at least 32 random bytes encoded as hex) on UI, Agent and RAG. Configure SUPPORT_ALLOWED_SUBJECTS on all three services with comma-separated
+OIDC subject IDs for that issuer. Removing all five access variables restores local development mode without authentication. Enforce these settings in deployment.
 
 Configure Streamlit's [auth] section in an untracked secrets.toml with
 redirect_uri (HTTPS app origin followed by /oauth2callback), cookie_secret,
 client_id, client_secret and server_metadata_url for that issuer. Register the
-same callback with the provider. Require iss, sub and exp claims. Restart both
+same callback with the provider. Require iss, sub and exp claims. Restart all three
 services and verify sign-in, logout and rejection of a nonmember before use.
 The gateway key authenticates the UI service. Individual user authorization
 runs in Streamlit on rerun. Keep the key out of browsers and logs.
+
+### Enterprise roles
+
+Install the project package on each service, including the UI. Set identical
+comma-separated SUPPORT_AGENT_SUBJECTS and SUPPORT_ADMIN_SUBJECTS on all three
+services. Both lists are optional. Only allowed subjects can hold a role.
+Admin takes precedence over Support Agent. All others on the allowlist are Users.
+
+| Capability | User | Support Agent | Admin |
+| --- | --- | --- | --- |
+| Own chat, ticket decisions and feedback | Yes | Yes | Yes |
+| Service health | No | Yes | Yes |
+| Shared document ingestion | No | No | Yes |
+
+ENABLE_PDF_UPLOAD=1 exposes the Admin upload control. The ingestion API checks
+Admin independently. Use trusted TLS service URLs. The gateway secret permits
+internal retrieval and trusted identity assertions. Never expose it to clients.
+Health probes need a gateway key and a permitted operator principal. Restart all
+services after role changes. Existing enterprise conversations require a new
+session because the owner now includes issuer and subject.

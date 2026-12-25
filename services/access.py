@@ -176,6 +176,8 @@ def install_access(service, *, rag=False):
                     if crossing:
                         audit.warning("daily_threshold service=%s metric=%s day=%s count=%d",
                                       scope[0], metric, *crossing)
+                        from services.notifications import notify
+                        await asyncio.to_thread(notify, scope[0], metric, *crossing)
                 except sqlite3.Error:
                     audit.exception("Dashboard increment failed")
             if status in (401, 403) or route == "/ingest":

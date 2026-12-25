@@ -285,8 +285,18 @@ def create_app(
                     if function_response is None:
                         continue
                     result = _function_result(function_response.response)
-                    if function_response.name == "search_knowledge_base":
+                    if function_response.name in ("search_knowledge_base", "investigate_issue"):
                         raw_results = result.get("results")
+                        if function_response.name == "investigate_issue":
+                            batches = result.get("evidence")
+                            if not isinstance(batches, list):
+                                continue
+                            raw_results = [
+                                row for batch in batches
+                                if isinstance(batch, dict)
+                                and isinstance(batch.get("results"), list)
+                                for row in batch["results"]
+                            ]
                         if not isinstance(raw_results, list):
                             continue
                         for item in raw_results:

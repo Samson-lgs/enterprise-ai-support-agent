@@ -104,6 +104,9 @@ if role == "Admin":
                     except (requests.RequestException, ValueError):
                         st.warning("Metrics unavailable")
                         continue
+                    if data.get("history"):
+                        st.caption("Latest 20 notification attempts · Accepted means provider acceptance only.")
+                        st.dataframe(data["history"], hide_index=True)
                     for alert in data.get("alerts", []):
                         label = {"denied": "access denials", "failed": "indexing failures"}[alert["metric"]]
                         st.warning(f"Today (IST) · {alert['count']} {label} · Daily threshold {alert['limit']}")

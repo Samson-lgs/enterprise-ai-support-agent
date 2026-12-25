@@ -10,7 +10,8 @@ from services.access import identity, install_access
 
 
 @pytest.fixture
-def config(monkeypatch):
+def config(monkeypatch, tmp_path):
+    monkeypatch.setenv("SUPPORT_METRICS_DB", str(tmp_path / "metrics.db"))
     monkeypatch.setenv("SUPPORT_GATEWAY_KEY", "x"*40)
     monkeypatch.setenv("SUPPORT_OIDC_ISSUER", "https://test.example")
     monkeypatch.setenv("SUPPORT_ALLOWED_SUBJECTS", "user,agent,admin")
@@ -54,3 +55,31 @@ def test_dashboard(config, subject):
         assert not app.exception
         assert get.call_count == (2 if subject == "admin" else 0)
         assert len(app.metric) == (4 if subject == "admin" else 0)
+
+
+def test_concurrent_workers_restart_and_isolation(config, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    def worker(rag=True):
+        app = FastAPI()
+        install_access(app, rag=rag)
+        return TestClient(app)
+
+    path = "/admin/summary"
+    clients = [worker(), worker()]
+
+    def denied(i):
+        return clients[i % 2].get(path).status_code
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        assert list(pool.map(denied, range(30))) == [401] * 30
+
+    def count(client, issuer="https://test.example"):
+        headers = {"X-Support-Gateway": "x"*40,
+                   "X-Support-Principal": identity(issuer, "admin")}
+        return client.get(path, headers=headers).json()["denied"]
+
+    assert count(worker()) == 30
+    assert count(worker(False)) == 0
+    monkeypatch.setenv("SUPPORT_OIDC_ISSUER", "https://other.example")
+    assert count(worker(), "https://other.example") == 0

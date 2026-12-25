@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import secrets
+from hashlib import sha256
 import json
 import os
 from collections.abc import Awaitable, Callable, Mapping
@@ -35,7 +37,7 @@ from services.agent_service.cache import (
 )
 
 APP_NAME = "enterprise_support_agent"
-API_USER_ID = "support-api"
+
 
 AgentFactory = Callable[[httpx.AsyncClient, str, str | None], Agent]
 SessionServiceFactory = Callable[[], BaseSessionService]
@@ -223,11 +225,17 @@ def create_app(
                 agent = agent_factory(client, rag_service_url, slack_webhook_url)
             application.state.session_service = session_service
             application.state.runner = create_runner(agent, session_service)
-            application.state.approvals = ApprovalStore()
+            db = make_url(os.getenv("ADK_SESSION_DB_URL", "sqlite+aiosqlite:///data/agent_sessions.db"))
+            path = ":memory:" if db.database == ":memory:" else "data/approvals.db"
+            path = os.getenv("APPROVAL_DB_PATH", path)
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+            application.state.approvals = ApprovalStore(database=path)
             application.state.http_client = client
             application.state.response_cache = response_cache
             yield
         finally:
+            if hasattr(application.state, "approvals"):
+                application.state.approvals.close()
             application.state.runner = None
             application.state.session_service = None
             application.state.response_cache = None
@@ -271,13 +279,13 @@ def create_app(
         if payload.session_id is None:
             await session_service.create_session(
                 app_name=APP_NAME,
-                user_id=API_USER_ID,
+                user_id=request.state.owner,
                 session_id=session_id,
             )
         else:
             session = await session_service.get_session(
                 app_name=APP_NAME,
-                user_id=API_USER_ID,
+                user_id=request.state.owner,
                 session_id=session_id,
             )
             if session is None:
@@ -288,10 +296,10 @@ def create_app(
         ticket_ids: list[str] = []
         turn_id = uuid4().hex
         proposals = []
-        context_token = _approval_session.set((request.app.state.approvals, session_id, proposals))
+        context_token = _approval_session.set((request.app.state.approvals, request.state.owner + ":" + session_id, proposals))
         try:
             async for event in runner.run_async(
-                user_id=API_USER_ID,
+                user_id=request.state.owner,
                 session_id=session_id,
                 new_message=types.Content(
                     role="user",
@@ -382,7 +390,7 @@ def create_app(
         from agents.support_agent.tools import make_slack_ticket_tool
         try:
             proposal = request.app.state.approvals.decide(
-                payload.session_id, payload.token, payload.approved
+                request.state.owner + ":" + payload.session_id, payload.token, payload.approved
             )
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="Approval unavailable") from exc
@@ -400,7 +408,7 @@ def create_app(
         session_service: BaseSessionService = request.app.state.session_service
         session = await session_service.get_session(
             app_name=APP_NAME,
-            user_id=API_USER_ID,
+            user_id=request.state.owner,
             session_id=payload.session_id,
         )
         if session is None:
@@ -414,7 +422,21 @@ def create_app(
             rating=payload.rating,
         )
 
+    @service.middleware("http")
+    async def bind_client(request: Request, call_next):
+        key = request.headers.get("X-Client-Token") or request.cookies.get("support_client")
+        new = not key or len(key) < 32
+        if new:
+            key = secrets.token_urlsafe(32)
+        request.state.owner = sha256(key.encode()).hexdigest()
+        response = await call_next(request)
+        if new and request.url.path == "/chat" and response.status_code == 200:
+            response.set_cookie("support_client", key, httponly=True, samesite="strict",
+                                secure=request.url.scheme == "https")
+        return response
+
     return service
 
 
 app = create_app()
+

@@ -32,7 +32,8 @@ RUN groupadd --system --gid 10001 app \
 WORKDIR /app
 
 COPY --from=builder /install/ /usr/local/
-COPY --chown=10001:10001 ui/app.py ./app.py
+COPY --chown=10001:10001 ui/app.py ui/pdf_upload.py ./
+COPY --chown=10001:10001 services/access.py services/reports.py ./services/
 
 USER 10001:10001
 EXPOSE 8501
@@ -41,3 +42,4 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
     CMD python -c "from urllib.request import urlopen; assert urlopen('http://127.0.0.1:8501/_stcore/health', timeout=3).status == 200" || exit 1
 
 CMD ["streamlit", "run", "app.py"]
+

@@ -555,3 +555,56 @@ async def test_agent_async_client_health_chat_and_swagger_docs(
     assert openapi.status_code == 200
     assert "/chat" in openapi.json()["paths"]
     assert "/feedback" in openapi.json()["paths"]
+
+
+def test_pdf_page_through_chat(rag_client, agent_client, monkeypatch):
+    from io import BytesIO
+
+    from google.genai import types
+
+    from ui.pdf_upload import pdf_documents
+
+    canvas = pytest.importorskip("reportlab.pdfgen.canvas")
+    stream = BytesIO()
+    pdf = canvas.Canvas(stream)
+    for line in ("Introduction", "", "VPN recovery codeword is Orchid"):
+        if line:
+            pdf.drawString(50, 600, line)
+        pdf.showPage()
+    pdf.save()
+    pages = pdf_documents("guide.pdf", stream.getvalue())
+    rag, store, *_ = rag_client
+    response = rag.post("/ingest", json={"documents": pages})
+    assert response.status_code == 200
+    indexed = store.add_documents.call_args.kwargs
+    assert len(set(indexed["ids"])) == 2
+
+    def lookup(store, query, **kwargs):
+        return [(doc, 0.1) for doc in indexed["documents"] if query in doc.page_content]
+
+    monkeypatch.setattr(rag_service, "query_vectorstore", lookup)
+    hits = rag.post("/retrieve", json={"query": "VPN"}).json()
+    assert len(hits["results"]) == 1
+    chat, runner = agent_client
+
+    async def replay(**kwargs):
+        tool = types.FunctionResponse(
+            name="investigate_issue", response={"evidence": [hits, hits]}
+        )
+        yield SimpleNamespace(
+            content=types.Content(role="tool", parts=[types.Part(function_response=tool)]),
+            is_final_response=lambda: False,
+        )
+        yield SimpleNamespace(
+            content=types.Content(role="model", parts=[types.Part(text="Orchid")]),
+            is_final_response=lambda: True,
+        )
+
+    runner.run_async = replay
+    reply = chat.post("/chat", json={"message": "VPN recovery codeword?"})
+    assert reply.status_code == 200
+    assert reply.json()["citations"] == [{
+        "source_filename": "guide.pdf",
+        "section": "Page 3",
+        "chunk_id": hits["results"][0]["chunk_id"],
+    }]

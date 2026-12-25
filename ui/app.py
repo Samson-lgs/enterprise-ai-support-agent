@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import secrets
 
 import requests
 import streamlit as st
@@ -20,6 +21,10 @@ if "messages" not in st.session_state:
     st.session_state.messages = []
 if "session_id" not in st.session_state:
     st.session_state.session_id = None
+
+if "client_token" not in st.session_state:
+    st.session_state.client_token = secrets.token_urlsafe(32)
+client_headers = {"X-Client-Token": st.session_state.client_token}
 
 with st.sidebar:
     if os.getenv("ENABLE_PDF_UPLOAD") == "1":
@@ -108,6 +113,7 @@ for message in st.session_state.messages:
                 try:
                     decision = requests.post(
                         f"{AGENT_SERVICE_URL}/approval",
+                        headers=client_headers,
                         json={"session_id": message["session_id"],
                               "token": token, "approved": approved},
                         timeout=15,
@@ -135,6 +141,7 @@ for message in st.session_state.messages:
                     try:
                         feedback_response = requests.post(
                             f"{AGENT_SERVICE_URL}/feedback",
+                            headers=client_headers,
                             json={
                                 "session_id": session_id,
                                 "turn_id": turn_id,
@@ -159,6 +166,7 @@ if prompt:
     try:
         response = requests.post(
             f"{AGENT_SERVICE_URL}/chat",
+            headers=client_headers,
             json=payload,
             timeout=60,
         )
@@ -186,4 +194,5 @@ if prompt:
             }
         )
     st.rerun()
+
 

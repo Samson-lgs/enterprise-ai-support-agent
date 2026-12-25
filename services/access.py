@@ -1,4 +1,8 @@
 """Trusted Streamlit gateway identity and server-side role mapping."""
+import asyncio
+import sqlite3
+from contextlib import closing
+from pathlib import Path
 import logging
 import os
 import secrets
@@ -39,11 +43,36 @@ def install_access(service, *, rag=False):
     if len(gateway) < 32 or not os.getenv("SUPPORT_OIDC_ISSUER", "").startswith("https://"):
         raise ValueError("Configure SUPPORT_GATEWAY_KEY and SUPPORT_OIDC_ISSUER")
 
-    counts = {"denied": 0, "indexed": 0, "failed": 0}
+    # Mount the parent directory on persistent local storage in containers.
+    db = Path(os.getenv("SUPPORT_METRICS_DB", "~/.support-agent/metrics.sqlite3")).expanduser().resolve()
+    db.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    scope = ("rag" if rag else "agent", os.environ["SUPPORT_OIDC_ISSUER"])
+    with closing(sqlite3.connect(db)) as conn:
+        conn.execute("""CREATE TABLE IF NOT EXISTS dashboard_counts (
+            service TEXT, issuer TEXT, metric TEXT, total INTEGER NOT NULL,
+            PRIMARY KEY(service, issuer, metric))""")
+        conn.commit()
+
+    def increment(metric):
+        with closing(sqlite3.connect(db)) as conn, conn:
+            conn.execute("""INSERT INTO dashboard_counts VALUES (?, ?, ?, 1)
+                ON CONFLICT(service, issuer, metric) DO UPDATE SET total=total+1""",
+                         (*scope, metric))
+
+    def snapshot():
+        with closing(sqlite3.connect(db)) as conn:
+            rows = conn.execute("""SELECT metric, total FROM dashboard_counts
+                WHERE service=? AND issuer=?""", scope)
+            return {"denied": 0, "indexed": 0, "failed": 0, **dict(rows)}
 
     @service.get("/admin/summary", include_in_schema=False)
     async def summary():
-        return JSONResponse(dict(counts), headers={"Cache-Control": "no-store"})
+        try:
+            data = await asyncio.to_thread(snapshot)
+        except sqlite3.Error:
+            audit.exception("Dashboard read failed")
+            return JSONResponse({"detail": "Metrics unavailable"}, status_code=503)
+        return JSONResponse(data, headers={"Cache-Control": "no-store"})
 
     audit = logging.getLogger("support.access")
 
@@ -78,10 +107,16 @@ def install_access(service, *, rag=False):
             status = response.status_code
             return response
         finally:
+            metric = None
             if status in (401, 403):
-                counts["denied"] += 1
+                metric = "denied"
             elif rag and route == "/ingest" and request.method == "POST":
-                counts["indexed" if 200 <= status < 300 else "failed"] += 1
+                metric = "indexed" if 200 <= status < 300 else "failed"
+            if metric:
+                try:
+                    await asyncio.to_thread(increment, metric)
+                except sqlite3.Error:
+                    audit.exception("Dashboard increment failed")
             if status in (401, 403) or route == "/ingest":
                 audit.log(
                     logging.WARNING if status >= 400 else logging.INFO,

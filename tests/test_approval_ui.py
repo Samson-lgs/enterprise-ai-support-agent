@@ -17,7 +17,7 @@ def test_decision_removes_controls(monkeypatch, choice):
     chat.json.return_value = {
         "answer": "Review this request", "session_id": "s", "turn_id": "t",
         "citations": [], "ticket_ids": [],
-        "pending_approvals": [dict(token="abc", title="Login", description="Issue", priority="high")],
+        "pending_approvals": [{"token": "abc", "title": "Login", "description": "Issue", "priority": "high"}],
     }
     decision = Mock()
     decision.json.return_value = (
@@ -36,7 +36,7 @@ def test_decision_removes_controls(monkeypatch, choice):
     assert not app.exception
     assert post.call_count == 2
     assert post.call_args.args[0].endswith("/approval")
-    assert post.call_args.kwargs["json"] == dict(session_id="s", token="abc", approved=approve)
+    assert post.call_args.kwargs["json"] == {"session_id": "s", "token": "abc", "approved": approve}
     assert not any(b.label in ("Approve", "Reject") for b in app.button)
     text = " ".join(m.value for m in app.markdown)
     expected = {"Approve": "SUP-123", "Reject": "rejected", "Timeout": "could not be confirmed"}

@@ -39,7 +39,7 @@ with st.sidebar:
             detail = st.selectbox("Answer length", ["Auto", "Brief", "Detailed"], key="detail")
             platform = st.selectbox("Device OS", ["Auto", "Windows", "macOS", "Linux", "Android", "iOS"], key="platform")
             if st.form_submit_button("Save preferences"):
-                st.session_state.preferences = dict(language=language, detail=detail, platform=platform)
+                st.session_state.preferences = {"language": language, "detail": detail, "platform": platform}
         if st.session_state.get("preferences"):
             st.caption("Saved · " + " / ".join(st.session_state.preferences.values()))
             st.button("Forget preferences", on_click=forget_preferences)

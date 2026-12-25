@@ -51,7 +51,7 @@ def test_approval_delivery(monkeypatch, tmp_path, code):
         data = chat.json()
         proposal, = data["pending_approvals"]
         assert not sent and not log.exists()
-        decision = dict(session_id=data["session_id"], token=proposal["token"], approved=code is not None)
+        decision = {"session_id": data["session_id"], "token": proposal["token"], "approved": code is not None}
         result = client.post("/approval", json=decision)
         assert result.status_code == 200, result.text
         assert client.post("/approval", json=decision).status_code == 404

@@ -1,7 +1,7 @@
 """Bounded execution of read-only troubleshooting plans."""
-from dataclasses import dataclass
-from collections.abc import Awaitable, Callable
 import asyncio
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 
 
 @dataclass(frozen=True)
@@ -32,3 +32,4 @@ async def execute_plan(
             return {"status": "insufficient_evidence", "evidence": evidence}
         evidence.append(result)
     return {"status": "evidence_collected", "evidence": evidence}
+

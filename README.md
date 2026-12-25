@@ -472,3 +472,12 @@ After approving the destinations, enable only the channels you need.
   jobs before changing a destination. Jobs interrupted after claiming stay
   marked sending to prevent duplicate delivery. Check provider records before
   any manual follow-up. The admin dashboard shows queue counts and history.
+
+### Manual notification recovery
+
+Administrators may confirm one requeue per explicitly rejected job on an
+enabled channel. Verify the configured destination before confirmation.
+The action queues a new delivery cycle and does not confirm delivery.
+Unknown, interrupted, accepted and legacy failed jobs are excluded.
+The dashboard shows the latest 20 manual actions per service and issuer
+with UTC time, shortened administrator hash and current job state.

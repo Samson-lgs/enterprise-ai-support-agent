@@ -213,8 +213,11 @@ def create_app(
         ]
         return RetrieveResponse(results=results)
 
+    from services.access import install_access
+    install_access(service, rag=True)
     return service
 
 
 app = create_app()
+
 

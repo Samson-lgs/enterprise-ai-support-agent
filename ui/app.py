@@ -75,7 +75,7 @@ def forget_preferences():
 
 if role == "Admin":
     with st.expander("Admin dashboard", expanded=True):
-        st.caption("Per worker since startup. Denied requests are counted separately from indexing failures.")
+        st.caption("Totals across workers sharing the same database. Denied requests are counted separately from indexing failures.")
         st.button("Refresh dashboard")
         for column, name, base in zip(st.columns(2), ("Agent", "Knowledge base"), (
             AGENT_SERVICE_URL, os.getenv("RAG_SERVICE_URL", "http://127.0.0.1:8001").rstrip("/")

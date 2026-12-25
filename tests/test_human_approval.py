@@ -44,3 +44,12 @@ def test_expired_approval(monkeypatch, proposal):
 def test_unknown_token():
     with pytest.raises(KeyError):
         ApprovalStore().decide("session-a", "unknown", True)
+
+
+@pytest.mark.parametrize("value", [1, 0, "yes", "true", "false", None])
+def test_decision_requires_json_boolean(value):
+    from pydantic import ValidationError
+    from services.agent_service.main import ApprovalRequest
+
+    with pytest.raises(ValidationError):
+        ApprovalRequest(session_id="session-a", token="token", approved=value)

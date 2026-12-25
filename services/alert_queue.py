@@ -16,6 +16,8 @@ def initialize(conn):
         id INTEGER PRIMARY KEY, service TEXT, issuer TEXT, channel TEXT,
         metric TEXT, day TEXT, amount INTEGER, state TEXT DEFAULT 'pending',
         UNIQUE(service, issuer, channel, metric, day))""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS alert_recovery (
+        job_id INTEGER PRIMARY KEY, actor TEXT NOT NULL, recorded TEXT DEFAULT CURRENT_TIMESTAMP)""")
     conn.execute("""CREATE INDEX IF NOT EXISTS pending_jobs
         ON alert_jobs(service, issuer, state, id)""")
 
@@ -51,7 +53,7 @@ def run_one(db, scope, record):
 
     def capture(*args):
         nonlocal outcome
-        outcome = args[-1]
+        outcome = "rejected" if args[-1] == "failed" else args[-1]
         record(*args)
 
     try:
@@ -93,3 +95,17 @@ def attach(app, db, scope, record):
                     await asyncio.to_thread(worker.join, 10)
 
     app.router.lifespan_context = lifespan
+
+def recover(db, scope, job_id, actor):
+    """Allow one manual requeue per explicitly rejected job."""
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("""SELECT channel FROM alert_jobs WHERE id=? AND service=?
+            AND issuer=? AND state='rejected'""", (job_id, *scope)).fetchone()
+        if not row or row[0] not in enabled():
+            return False
+        if not conn.execute("INSERT OR IGNORE INTO alert_recovery(job_id,actor) VALUES (?,?)",
+                            (job_id, actor)).rowcount:
+            return False
+        conn.execute("UPDATE alert_jobs SET state='pending' WHERE id=?", (job_id,))
+        return True

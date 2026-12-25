@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -143,4 +144,25 @@ def query_vectorstore(
         doc_type=doc_type,
         chunk_id=chunk_id,
     )
-    return vectorstore.similarity_search_with_score(query=query, k=k, filter=where_filter)
+    # Keep the original vector distance on returned passages for API consumers.
+    candidates = vectorstore.similarity_search_with_score(
+        query=query, k=max(k, min(64, k * 4)), filter=where_filter
+    )
+    terms = set(re.findall(r"[\w-]+", query.casefold()))
+    unique = {}
+    for doc, distance in candidates:
+        key = (doc.metadata.get("source_filename"), " ".join(doc.page_content.split()))
+        unique.setdefault(key, (doc, distance))
+    pool = list(unique.values())
+
+    def lexical(index):
+        doc = pool[index][0]
+        title = str(doc.metadata.get("section", "")).casefold()
+        words = set(re.findall(r"[\w-]+", doc.page_content.casefold()))
+        return len(terms & words) + 2 * len(terms & set(re.findall(r"[\w-]+", title)))
+
+    ranked = sorted(range(len(pool)), key=lexical, reverse=True)
+    boosts = {i: 1 / (20 + rank) for rank, i in enumerate(ranked) if lexical(i)}
+    order = sorted(range(len(pool)), key=lambda i: 1 / (20 + i) + boosts.get(i, 0), reverse=True)
+    return [pool[i] for i in order[:k]]
+

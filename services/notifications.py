@@ -5,10 +5,15 @@ import os
 import re
 import smtplib
 import ssl
+import time
 from email.message import EmailMessage
 from http.client import HTTPSConnection
 
 log = logging.getLogger("support.notifications")
+
+
+class RateLimited(Exception):
+    pass
 
 
 def slack(text):
@@ -20,6 +25,10 @@ def slack(text):
     try:
         conn.request("POST", match[1], json.dumps({"text": text}), {"Content-Type": "application/json"})
         response = conn.getresponse()
+        if response.status == 429:
+            delay = int(response.getheader("Retry-After", "1"))
+            if 0 <= delay <= 5:
+                raise RateLimited(max(1, delay))
         if response.status != 200 or response.read(64).strip() != b"ok":
             raise ValueError("Slack rejected notification")
     finally:
@@ -39,15 +48,38 @@ def email(text):
             raise ValueError("Recipient rejected")
 
 
-def notify(service, metric, day, count):
+def retry_delay(exc, attempt):
+    if isinstance(exc, RateLimited):
+        return max(exc.args[0], 2 ** (attempt - 1))
+    if isinstance(exc, smtplib.SMTPRecipientsRefused):
+        codes = [code for code, _ in exc.recipients.values()]
+        if codes and all(400 <= code < 500 for code in codes):
+            return 2 ** (attempt - 1)
+    elif isinstance(exc, smtplib.SMTPResponseException) and 400 <= exc.smtp_code < 500:
+        return 2 ** (attempt - 1)
+    return None
+
+
+def notify(service, metric, day, count, *, record=None):
     label = {"denied": "access denials", "failed": "indexing failures"}[metric]
     text = f"Support alert | {service} | {day} IST | {count} {label}. Review the admin dashboard."
     for channel, send in (("SLACK", slack), ("EMAIL", email)):
         if os.getenv(f"SUPPORT_ALERT_{channel}_ENABLED") != "1":
             continue
-        try:
-            send(text)
-        except Exception:
-            log.warning("Alert delivery failed channel=%s service=%s", channel, service)
-        else:
-            log.info("Alert accepted channel=%s service=%s", channel, service)
+        for attempt in range(1, 4):
+            delay = None
+            try:
+                send(text)
+            except Exception as exc:
+                if attempt < 3:
+                    delay = retry_delay(exc, attempt)
+                status = "retrying" if delay is not None else "failed"
+                log.warning("Alert delivery failed channel=%s service=%s attempt=%d", channel, service, attempt)
+            else:
+                status = "accepted"
+                log.info("Alert accepted channel=%s service=%s", channel, service)
+            if record:
+                record(channel, metric, day, attempt, status)
+            if delay is None:
+                break
+            time.sleep(delay)

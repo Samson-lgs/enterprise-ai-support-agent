@@ -60,10 +60,12 @@ def retry_delay(exc, attempt):
     return None
 
 
-def notify(service, metric, day, count, *, record=None):
+def notify(service, metric, day, count, *, record=None, only=None):
     label = {"denied": "access denials", "failed": "indexing failures"}[metric]
     text = f"Support alert | {service} | {day} IST | {count} {label}. Review the admin dashboard."
     for channel, send in (("SLACK", slack), ("EMAIL", email)):
+        if only and channel != only:
+            continue
         if os.getenv(f"SUPPORT_ALERT_{channel}_ENABLED") != "1":
             continue
         for attempt in range(1, 4):

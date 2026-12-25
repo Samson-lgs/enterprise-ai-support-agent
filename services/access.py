@@ -1,5 +1,6 @@
 """Trusted Streamlit gateway identity and server-side role mapping."""
 import asyncio
+from datetime import datetime, timedelta, timezone
 import sqlite3
 from contextlib import closing
 from pathlib import Path
@@ -47,28 +48,63 @@ def install_access(service, *, rag=False):
     db = Path(os.getenv("SUPPORT_METRICS_DB", "~/.support-agent/metrics.sqlite3")).expanduser().resolve()
     db.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     scope = ("rag" if rag else "agent", os.environ["SUPPORT_OIDC_ISSUER"])
+    def today():
+        return datetime.now(timezone(timedelta(hours=5, minutes=30))).date()
+
     with closing(sqlite3.connect(db)) as conn:
         conn.execute("""CREATE TABLE IF NOT EXISTS dashboard_counts (
             service TEXT, issuer TEXT, metric TEXT, total INTEGER NOT NULL,
             PRIMARY KEY(service, issuer, metric))""")
+        conn.execute("""CREATE TABLE IF NOT EXISTS dashboard_daily (
+            service TEXT, issuer TEXT, day TEXT, metric TEXT, total INTEGER NOT NULL,
+            PRIMARY KEY(service,issuer,day,metric))""")
+        conn.execute("""INSERT OR IGNORE INTO dashboard_daily VALUES (?, ?, ?, 'start', 0)""",
+                     (*scope, today().isoformat()))
         conn.commit()
 
     def increment(metric):
         with closing(sqlite3.connect(db)) as conn, conn:
+            conn.execute("""INSERT INTO dashboard_daily VALUES (?, ?, ?, ?, 1)
+                ON CONFLICT(service,issuer,day,metric) DO UPDATE SET total=total+1""",
+                         (*scope, today().isoformat(), metric))
+            if metric == "chats":
+                return
             conn.execute("""INSERT INTO dashboard_counts VALUES (?, ?, ?, 1)
                 ON CONFLICT(service, issuer, metric) DO UPDATE SET total=total+1""",
                          (*scope, metric))
 
-    def snapshot():
+    def snapshot(days):
         with closing(sqlite3.connect(db)) as conn:
+            conn.execute("BEGIN")
             rows = conn.execute("""SELECT metric, total FROM dashboard_counts
                 WHERE service=? AND issuer=?""", scope)
-            return {"denied": 0, "indexed": 0, "failed": 0, **dict(rows)}
+            totals = {"denied": 0, "indexed": 0, "failed": 0, **dict(rows)}
+            if not days:
+                return totals
+            end = today()
+            start = conn.execute("""SELECT MIN(day) FROM dashboard_daily
+                WHERE service=? AND issuer=?""", scope).fetchone()[0]
+            first = max(start, (end - timedelta(days=days-1)).isoformat())
+            daily = {}
+            for offset in reversed(range(days)):
+                day = (end - timedelta(days=offset)).isoformat()
+                if day >= first:
+                    daily[day] = dict(day=day, denied=0, chats=0, indexed=0, failed=0)
+            for day, metric, count in conn.execute("""SELECT day, metric, total FROM dashboard_daily
+                    WHERE service=? AND issuer=? AND day BETWEEN ? AND ? AND metric!='start'""",
+                    (*scope, first, end.isoformat())):
+                daily[day][metric] = count
+            for row in daily.values():
+                attempts = row["indexed"] + row["failed"]
+                row["success"] = round(100 * row["indexed"] / attempts, 1) if attempts else None
+            return dict(totals, daily=list(daily.values()))
 
     @service.get("/admin/summary", include_in_schema=False)
-    async def summary():
+    async def summary(days: int = 0):
+        if days not in (0, 7, 30):
+            return JSONResponse({"detail": "Choose 7 or 30 days"}, status_code=422)
         try:
-            data = await asyncio.to_thread(snapshot)
+            data = await asyncio.to_thread(snapshot, days)
         except sqlite3.Error:
             audit.exception("Dashboard read failed")
             return JSONResponse({"detail": "Metrics unavailable"}, status_code=503)
@@ -112,6 +148,8 @@ def install_access(service, *, rag=False):
                 metric = "denied"
             elif rag and route == "/ingest" and request.method == "POST":
                 metric = "indexed" if 200 <= status < 300 else "failed"
+            elif not rag and route == "/chat" and request.method == "POST" and 200 <= status < 300:
+                metric = "chats"
             if metric:
                 try:
                     await asyncio.to_thread(increment, metric)

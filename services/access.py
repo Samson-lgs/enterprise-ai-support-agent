@@ -39,6 +39,12 @@ def install_access(service, *, rag=False):
     if len(gateway) < 32 or not os.getenv("SUPPORT_OIDC_ISSUER", "").startswith("https://"):
         raise ValueError("Configure SUPPORT_GATEWAY_KEY and SUPPORT_OIDC_ISSUER")
 
+    counts = {"denied": 0, "indexed": 0, "failed": 0}
+
+    @service.get("/admin/summary", include_in_schema=False)
+    async def summary():
+        return JSONResponse(dict(counts), headers={"Cache-Control": "no-store"})
+
     audit = logging.getLogger("support.access")
 
     @service.middleware("http")
@@ -72,6 +78,10 @@ def install_access(service, *, rag=False):
             status = response.status_code
             return response
         finally:
+            if status in (401, 403):
+                counts["denied"] += 1
+            elif rag and route == "/ingest" and request.method == "POST":
+                counts["indexed" if 200 <= status < 300 else "failed"] += 1
             if status in (401, 403) or route == "/ingest":
                 audit.log(
                     logging.WARNING if status >= 400 else logging.INFO,

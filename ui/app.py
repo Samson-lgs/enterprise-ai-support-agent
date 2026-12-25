@@ -26,7 +26,24 @@ if "client_token" not in st.session_state:
     st.session_state.client_token = secrets.token_urlsafe(32)
 client_headers = {"X-Client-Token": st.session_state.client_token}
 
+def forget_preferences():
+    for key in ("preferences", "language", "detail", "platform"):
+        st.session_state.pop(key, None)
+
+
 with st.sidebar:
+    with st.expander("Agent memory"):
+        st.caption("Optional defaults for new and current chats in this tab until the session ends.")
+        with st.form("memory"):
+            language = st.selectbox("Language", ["Auto", "Tamil", "English"], key="language")
+            detail = st.selectbox("Answer length", ["Auto", "Brief", "Detailed"], key="detail")
+            platform = st.selectbox("Device OS", ["Auto", "Windows", "macOS", "Linux", "Android", "iOS"], key="platform")
+            if st.form_submit_button("Save preferences"):
+                st.session_state.preferences = dict(language=language, detail=detail, platform=platform)
+        if st.session_state.get("preferences"):
+            st.caption("Saved · " + " / ".join(st.session_state.preferences.values()))
+            st.button("Forget preferences", on_click=forget_preferences)
+
     if os.getenv("ENABLE_PDF_UPLOAD") == "1":
         from pdf_upload import pdf_documents
 
@@ -160,6 +177,8 @@ prompt = st.chat_input("Ask a support question")
 if prompt:
     st.session_state.messages.append({"role": "user", "content": prompt})
     payload = {"message": prompt}
+    if st.session_state.get("preferences"):
+        payload["preferences"] = st.session_state.preferences
     if st.session_state.session_id:
         payload["session_id"] = st.session_state.session_id
 

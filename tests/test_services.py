@@ -608,3 +608,15 @@ def test_pdf_page_through_chat(rag_client, agent_client, monkeypatch):
         "section": "Page 3",
         "chunk_id": hits["results"][0]["chunk_id"],
     }]
+
+
+
+@pytest.mark.parametrize("sections", [("Page 1", "Page 1"), (None, "Page 2"), ("Page 1", None)])
+def test_repeated_pdf_requires_distinct_pages(rag_client, sections):
+    client, store, *_ = rag_client
+    documents = [
+        dict(source_filename="guide.pdf", section=section, content="Example")
+        for section in sections
+    ]
+    assert client.post("/ingest", json={"documents": documents}).status_code == 422
+    store.add_documents.assert_not_called()

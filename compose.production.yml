@@ -1,0 +1,36 @@
+x-access: &access
+  SUPPORT_ENV: production
+  SUPPORT_GATEWAY_KEY: ${SUPPORT_GATEWAY_KEY:?gateway key required}
+  SUPPORT_OIDC_ISSUER: ${SUPPORT_OIDC_ISSUER:?issuer required}
+  SUPPORT_ALLOWED_SUBJECTS: ${SUPPORT_ALLOWED_SUBJECTS:?allowlist required}
+  SUPPORT_ADMIN_SUBJECTS: ${SUPPORT_ADMIN_SUBJECTS:?administrator required}
+  SUPPORT_AGENT_SUBJECTS: ${SUPPORT_AGENT_SUBJECTS:-}
+  SUPPORT_METRICS_DB: /app/data/metrics.sqlite3
+x-probe: &probe
+  interval: 20s
+  timeout: 5s
+  retries: 6
+  start_period: 120s
+services:
+  ui:
+    environment:
+      <<: *access
+      ENABLE_PDF_UPLOAD: ${ENABLE_PDF_UPLOAD:-0}
+    volumes:
+      - type: bind
+        source: ${SUPPORT_AUTH_FILE:?absolute path to Streamlit secrets.toml required}
+        target: /app/.streamlit/secrets.toml
+        read_only: true
+  agent-service:
+    environment:
+      <<: *access
+      GOOGLE_API_KEY: ${GOOGLE_API_KEY:?model API key required}
+      GOOGLE_ADK_MODEL: ${GOOGLE_ADK_MODEL:?model name required}
+    healthcheck:
+      <<: *probe
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8002/ready',timeout=3)"]
+  rag-service:
+    environment: *access
+    healthcheck:
+      <<: *probe
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/ready',timeout=3)"]

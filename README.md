@@ -444,3 +444,21 @@ internal retrieval and trusted identity assertions. Never expose it to clients.
 Health probes need a gateway key and a permitted operator principal. Restart all
 services after role changes. Existing enterprise conversations require a new
 session because the owner now includes issuer and subject.
+
+### Optional admin notifications
+
+On Agent and RAG, provision secrets through the deployment secret manager.
+Both channels default to off and are independent of support ticket webhooks.
+After approving the destinations, enable only the channels you need.
+
+- Slack uses SUPPORT_ALERT_SLACK_ENABLED=1 and SUPPORT_ALERT_SLACK_WEBHOOK
+  for a dedicated incoming webhook on hooks.slack.com.
+- Email uses SUPPORT_ALERT_EMAIL_ENABLED=1, SUPPORT_ALERT_FROM, SUPPORT_ALERT_TO,
+  SUPPORT_ALERT_SMTP_HOST, SUPPORT_ALERT_SMTP_USER and SUPPORT_ALERT_SMTP_PASSWORD.
+  Use implicit TLS on port 465.
+- Set SUPPORT_ALERT_DENIED (default 10) and SUPPORT_ALERT_FAILED (default 3)
+  consistently across workers. Each service attempts delivery when its count
+  reaches the threshold for the IST day. No replay or automatic retry.
+  Only service, date, count and category are included. Check support.notifications
+  logs for failures. Delivery runs off the event loop but may delay the triggering
+  response. Dashboard alerts remain available independently.

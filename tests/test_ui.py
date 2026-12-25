@@ -35,7 +35,7 @@ def test_chat_displays_sources_and_tickets_and_submits_feedback() -> None:
         app.chat_input[0].set_value("How do I sign in?").run()
 
         assert not app.exception
-        assert len(app.expander) == 1
+        assert sum(panel.label == "Retrieved sources" for panel in app.expander) == 1
         assert app.success[0].value == "Escalation ticket: SUP-123"
         assert app.session_state["messages"][1]["citations"][0]["source_filename"] == (
             "policy.md"
@@ -54,3 +54,4 @@ def test_chat_displays_sources_and_tickets_and_submits_feedback() -> None:
         "turn_id": "turn-1",
         "rating": "up",
     }
+

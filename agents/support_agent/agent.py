@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+import asyncio
+import inspect
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -19,6 +21,8 @@ from .guardrails import (
     before_model_callback,
     before_tool_callback,
 )
+from .problem_solver import Step, execute_plan
+from .guardrails import contains_prompt_injection, redact_pii
 from .tools import create_support_ticket, search_knowledge_base
 
 SupportTool = Callable[..., Any]
@@ -80,18 +84,32 @@ def build_support_agent(
         before_tool_callback=before_tool_callback,
     )
 
+    async def investigate_issue(queries: list[str]) -> dict:
+        """Collect evidence for one to five read-only troubleshooting queries."""
+        if any(contains_prompt_injection(q) for q in queries):
+            return {"status": "blocked", "evidence": []}
+        async def search(query: str) -> dict:
+            result = await asyncio.to_thread(search_tool, query)
+            return await result if inspect.isawaitable(result) else result
+        try:
+            return await execute_plan(
+                [Step("search_knowledge_base", redact_pii(q)) for q in queries], search
+            )
+        except ValueError:
+            return {"status": "invalid_plan", "evidence": []}
+
     diagnostic_agent = Agent(
         name="diagnostic_agent",
         model=model,
         description="Investigates IT incidents using read-only knowledge retrieval.",
         instruction=(
             "Ask for symptoms and non-sensitive error details. Search the knowledge "
-            "base for relevant diagnostic procedures. Cite sources and distinguish "
+            "base for relevant diagnostic procedures using investigate_issue. Cite sources and distinguish "
             "observations from hypotheses. Never claim to inspect a device or execute "
             "commands. Transfer to resolution_agent for grounded remediation guidance "
             "or escalation_agent only with explicit user consent."
         ),
-        tools=[search_tool],
+        tools=[investigate_issue],
         before_model_callback=before_model,
         after_model_callback=after_model_callback_override,
         before_tool_callback=before_tool_callback,

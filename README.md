@@ -458,7 +458,11 @@ After approving the destinations, enable only the channels you need.
   Use implicit TLS on port 465.
 - Set SUPPORT_ALERT_DENIED (default 10) and SUPPORT_ALERT_FAILED (default 3)
   consistently across workers. Each service attempts delivery when its count
-  reaches the threshold for the IST day. No replay or automatic retry.
+  reaches the threshold for the IST day. Up to three attempts for SMTP 4xx rejections and Slack 429 with a wait of
+  at most five seconds. Ambiguous network failures are never replayed. Retries
+  run in the current process and stop on shutdown. Admins see the latest 20
+  attempts per service and issuer, independent of the chart date range.
+  Accepted means the provider accepted the request. No inbox receipt is tracked.
   Only service, date, count and category are included. Check support.notifications
   logs for failures. Delivery runs off the event loop but may delay the triggering
   response. Dashboard alerts remain available independently.

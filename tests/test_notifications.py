@@ -63,3 +63,49 @@ def test_failure_redaction(channels, caplog):
     notify("agent", "denied", "2026-12-25", 10)
     assert caplog.text.count("Alert delivery failed") == 2
     assert "private" not in caplog.text
+
+
+def test_retry_history(channels, monkeypatch, tmp_path):
+    web, _, smtp = channels
+    response = web.return_value.getresponse.return_value
+    response.status = 429
+    response.getheader.return_value = "2"
+    monkeypatch.setenv("SUPPORT_METRICS_DB", str(tmp_path / "history.db"))
+    monkeypatch.setenv("SUPPORT_OIDC_ISSUER", "https://test.example")
+    monkeypatch.setenv("SUPPORT_ALLOWED_SUBJECTS", "admin,user")
+    monkeypatch.setenv("SUPPORT_ADMIN_SUBJECTS", "admin")
+    monkeypatch.setenv("SUPPORT_GATEWAY_KEY", "x"*40)
+    monkeypatch.setenv("SUPPORT_ALERT_DENIED", "1")
+    from services.access import identity
+
+    def client():
+        app = FastAPI()
+        install_access(app)
+        return TestClient(app)
+
+    with patch("services.notifications.time.sleep") as sleep:
+        assert client().get("/health").status_code == 401
+        assert sleep.call_count == 2
+    smtp.send_message.assert_called_once()
+    headers = {"X-Support-Gateway": "x"*40,
+               "X-Support-Principal": identity("https://test.example", "admin")}
+    path = "/admin/summary?days=7"
+    result = client().get(path, headers=headers)
+    assert "private" not in result.text
+    rows = result.json()["history"]
+    assert [(r["Channel"], r["Attempt"], r["Status"]) for r in rows] == [
+        ("EMAIL", 1, "accepted"), ("SLACK", 3, "failed"),
+        ("SLACK", 2, "retrying"), ("SLACK", 1, "retrying")]
+    headers["X-Support-Principal"] = identity("https://test.example", "user")
+    assert client().get(path, headers=headers).status_code == 403
+
+
+def test_smtp_recovery(channels):
+    import smtplib
+    web, _, smtp = channels
+    smtp.send_message.side_effect = [smtplib.SMTPDataError(451, b"busy"), {}]
+    with patch("services.notifications.time.sleep") as sleep:
+        notify("agent", "denied", "2026-12-25", 10)
+    sleep.assert_called_once_with(1)
+    assert smtp.send_message.call_count == 2
+    web.return_value.request.assert_called_once()

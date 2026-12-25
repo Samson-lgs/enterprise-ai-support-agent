@@ -92,6 +92,37 @@ for message in st.session_state.messages:
         if ticket_ids:
             st.success(f"Escalation ticket: {', '.join(ticket_ids)}")
 
+        for proposal in message.get("pending_approvals", []):
+            token = proposal["token"]
+            st.write("Ticket approval required")
+            st.text(proposal["title"])
+            st.text(proposal["description"])
+            st.text("Priority: " + proposal["priority"])
+            if proposal.get("outcome"):
+                st.write(proposal["outcome"])
+                continue
+            approve_col, reject_col = st.columns(2)
+            approved = approve_col.button("Approve", key=f"approve_{token}")
+            rejected = reject_col.button("Reject", key=f"reject_{token}")
+            if approved or rejected:
+                try:
+                    decision = requests.post(
+                        f"{AGENT_SERVICE_URL}/approval",
+                        json={"session_id": message["session_id"],
+                              "token": token, "approved": approved},
+                        timeout=15,
+                    )
+                    decision.raise_for_status()
+                    result = decision.json()
+                    proposal["outcome"] = (
+                        result.get("message") or result.get("status", "Decision recorded")
+                    )
+                    if result.get("ticket_id"):
+                        proposal["outcome"] += " — " + result["ticket_id"]
+                except requests.RequestException:
+                    proposal["outcome"] = "Decision could not be confirmed; check with support before retrying."
+                st.rerun()
+
         turn_id = message.get("turn_id")
         session_id = message.get("session_id")
         if turn_id and session_id:
@@ -151,6 +182,7 @@ if prompt:
                 "turn_id": chat_result["turn_id"],
                 "citations": chat_result["citations"],
                 "ticket_ids": chat_result["ticket_ids"],
+                "pending_approvals": chat_result.get("pending_approvals", []),
             }
         )
     st.rerun()

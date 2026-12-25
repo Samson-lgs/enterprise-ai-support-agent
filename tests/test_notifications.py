@@ -18,7 +18,7 @@ def channels(monkeypatch):
         response = web.return_value.getresponse.return_value
         response.status = 200
         response.read.return_value = b"ok"
-        smtp = mail.return_value.__enter__.return_value
+        smtp = mail.return_value
         smtp.send_message.return_value = {}
         yield web, mail, smtp
 
@@ -170,3 +170,43 @@ def test_slow_provider_does_not_block_response(channels, monkeypatch, tmp_path):
             assert client.get("/health").status_code == 401
         finally:
             release.set()
+
+
+def test_manual_recovery(channels, monkeypatch, tmp_path):
+    import sqlite3
+    from contextlib import closing
+    from concurrent.futures import ThreadPoolExecutor
+    from services.access import identity
+
+    db = tmp_path / "recovery.db"
+    issuer = "https://test.example"
+    monkeypatch.setenv("SUPPORT_METRICS_DB", str(db))
+    monkeypatch.setenv("SUPPORT_OIDC_ISSUER", issuer)
+    monkeypatch.setenv("SUPPORT_ALLOWED_SUBJECTS", "first,second,user")
+    monkeypatch.setenv("SUPPORT_ADMIN_SUBJECTS", "first,second")
+    monkeypatch.setenv("SUPPORT_GATEWAY_KEY", "x"*40)
+    app = FastAPI()
+    install_access(app)
+    client = TestClient(app)
+    with closing(sqlite3.connect(db)) as conn, conn:
+        for state in ("rejected", "unknown", "accepted", "sending", "failed"):
+            conn.execute("""INSERT INTO alert_jobs(service,issuer,channel,metric,day,amount,state)
+                VALUES ('agent',?,'EMAIL','denied',?,10,?)""", (issuer, state, state))
+
+    def headers(user):
+        return {"X-Support-Gateway": "x"*40, "X-Support-Principal": identity(issuer, user)}
+
+    def retry(user, job=1):
+        return client.post(f"/admin/recover/{job}?confirmed=true", headers=headers(user)).status_code
+
+    assert retry("user") == 403
+    assert client.post("/admin/recover/1", headers=headers("first")).status_code == 422
+    for job in range(2, 6):
+        assert retry("first", job) == 409
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert sorted(pool.map(retry, ("first", "second"))) == [202, 409]
+    data = client.get("/admin/summary?days=7", headers=headers("first")).json()
+    assert not data["recovery"] and len(data["recoveries"]) == 1
+    assert data["recoveries"][0]["Admin ID"] in {identity(issuer, u)[:12] for u in ("first","second")}
+    assert data["recoveries"][0]["State"] == "pending"
+    assert not channels[0].called and not channels[1].called

@@ -20,6 +20,9 @@ st.caption("Ask a support question, review its sources, and rate the response.")
 
 role = None
 issuer = os.getenv("SUPPORT_OIDC_ISSUER")
+if issuer is None and os.getenv("SUPPORT_ENV", "").lower() == "production":
+    st.error("Production requires enterprise login.")
+    st.stop()
 if issuer is None and any(k in os.environ for k in (
     "SUPPORT_GATEWAY_KEY", "SUPPORT_AGENT_SUBJECTS", "SUPPORT_ADMIN_SUBJECTS",
     "SUPPORT_ALLOWED_SUBJECTS",

@@ -34,6 +34,7 @@ def role_for(principal):
 
 
 def install_access(service, *, rag=False):
+    from fastapi import Request
     from fastapi.responses import JSONResponse
     from services import alert_queue
     if not any(k in os.environ for k in (
@@ -142,8 +143,33 @@ def install_access(service, *, rag=False):
             keys = ("UTC", "Channel", "Metric", "Day (IST)", "Attempt", "Status")
             queue = dict(conn.execute("""SELECT state, COUNT(*) FROM alert_jobs
                 WHERE service=? AND issuer=? GROUP BY state""", scope))
-            return dict(totals, daily=list(daily.values()), alerts=alerts, queue=queue,
+            candidates = conn.execute("""SELECT id,channel,day,metric FROM alert_jobs
+                WHERE service=? AND issuer=? AND state='rejected'
+                AND id NOT IN (SELECT job_id FROM alert_recovery) ORDER BY id DESC""", scope)
+            recovery = []
+            for job_id, channel, day, metric in candidates:
+                if channel in alert_queue.enabled():
+                    recovery.append(dict(id=job_id, channel=channel, day=day, metric=metric))
+                if len(recovery) == 20:
+                    break
+            records = conn.execute("""SELECT r.recorded, j.id, j.channel, substr(r.actor,1,12), j.state
+                FROM alert_recovery r JOIN alert_jobs j ON r.job_id=j.id
+                WHERE j.service=? AND j.issuer=? ORDER BY r.recorded DESC, j.id DESC LIMIT 20""", scope)
+            recoveries = [dict(zip(("UTC", "Job", "Channel", "Admin ID", "State"), row)) for row in records]
+            return dict(totals, recoveries=recoveries, recovery=recovery, daily=list(daily.values()), alerts=alerts, queue=queue,
                         history=[dict(zip(keys, row)) for row in history])
+
+    @service.post("/admin/recover/{job_id}", include_in_schema=False)
+    async def recover(job_id: int, request: Request, confirmed: bool = False):
+        if not confirmed or not 0 < job_id < 2**63:
+            return JSONResponse({"detail": "Confirmation required"}, status_code=422)
+        try:
+            queued = await asyncio.to_thread(alert_queue.recover, db, scope, job_id, request.state.principal)
+        except sqlite3.Error:
+            return JSONResponse({"detail": "Queue unavailable"}, status_code=503)
+        if not queued:
+            return JSONResponse({"detail": "Job unavailable"}, status_code=409)
+        return JSONResponse({"queued": True}, status_code=202)
 
     @service.get("/admin/summary", include_in_schema=False)
     async def summary(days: int = 0):

@@ -11,6 +11,8 @@ from services.access import identity, install_access
 
 @pytest.fixture
 def config(monkeypatch, tmp_path):
+    monkeypatch.setenv("SUPPORT_ALERT_EMAIL_ENABLED", "0")
+    monkeypatch.setenv("SUPPORT_ALERT_SLACK_ENABLED", "0")
     monkeypatch.setenv("SUPPORT_METRICS_DB", str(tmp_path / "metrics.db"))
     monkeypatch.setenv("SUPPORT_GATEWAY_KEY", "x"*40)
     monkeypatch.setenv("SUPPORT_OIDC_ISSUER", "https://test.example")

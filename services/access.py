@@ -62,16 +62,31 @@ def install_access(service, *, rag=False):
                      (*scope, today().isoformat()))
         conn.commit()
 
+    limits = {
+        "denied": int(os.getenv("SUPPORT_ALERT_DENIED", "10")),
+        "failed": int(os.getenv("SUPPORT_ALERT_FAILED", "3")),
+    }
+    if min(limits.values()) < 1:
+        raise ValueError("Daily alert thresholds must be positive integers")
+
     def increment(metric):
+        day = today().isoformat()
         with closing(sqlite3.connect(db)) as conn, conn:
             conn.execute("""INSERT INTO dashboard_daily VALUES (?, ?, ?, ?, 1)
                 ON CONFLICT(service,issuer,day,metric) DO UPDATE SET total=total+1""",
-                         (*scope, today().isoformat(), metric))
+                         (*scope, day, metric))
             if metric == "chats":
                 return
             conn.execute("""INSERT INTO dashboard_counts VALUES (?, ?, ?, 1)
                 ON CONFLICT(service, issuer, metric) DO UPDATE SET total=total+1""",
                          (*scope, metric))
+
+            if metric in limits:
+                count = conn.execute("""SELECT total FROM dashboard_daily
+                    WHERE service=? AND issuer=? AND day=? AND metric=?""",
+                    (*scope, day, metric)).fetchone()[0]
+                if count == limits[metric]:
+                    return day, count
 
     def snapshot(days):
         with closing(sqlite3.connect(db)) as conn:
@@ -97,7 +112,12 @@ def install_access(service, *, rag=False):
             for row in daily.values():
                 attempts = row["indexed"] + row["failed"]
                 row["success"] = round(100 * row["indexed"] / attempts, 1) if attempts else None
-            return dict(totals, daily=list(daily.values()))
+            current = daily.get(end.isoformat(), {})
+            alerts = [
+                dict(metric=key, count=current[key], limit=limit)
+                for key, limit in limits.items() if current.get(key, 0) >= limit
+            ]
+            return dict(totals, daily=list(daily.values()), alerts=alerts)
 
     @service.get("/admin/summary", include_in_schema=False)
     async def summary(days: int = 0):
@@ -152,7 +172,10 @@ def install_access(service, *, rag=False):
                 metric = "chats"
             if metric:
                 try:
-                    await asyncio.to_thread(increment, metric)
+                    crossing = await asyncio.to_thread(increment, metric)
+                    if crossing:
+                        audit.warning("daily_threshold service=%s metric=%s day=%s count=%d",
+                                      scope[0], metric, *crossing)
                 except sqlite3.Error:
                     audit.exception("Dashboard increment failed")
             if status in (401, 403) or route == "/ingest":

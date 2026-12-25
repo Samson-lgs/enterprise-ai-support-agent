@@ -76,6 +76,8 @@ def forget_preferences():
 if role == "Admin":
     with st.expander("Admin dashboard", expanded=True):
         st.caption("Totals across workers sharing the same database. Denied requests are counted separately from indexing failures.")
+        days = st.radio("Daily trends · IST", (7, 30), format_func=lambda n: f"{n} days", horizontal=True)
+        st.caption("History starts when tracking begins. Today is partial. Totals cover all time.")
         st.button("Refresh dashboard")
         for column, name, base in zip(st.columns(2), ("Agent", "Knowledge base"), (
             AGENT_SERVICE_URL, os.getenv("RAG_SERVICE_URL", "http://127.0.0.1:8001").rstrip("/")
@@ -83,7 +85,7 @@ if role == "Admin":
             with column:
                 st.subheader(name)
                 try:
-                    result = requests.get(f"{base}/admin/summary", headers=service_headers,
+                    result = requests.get(f"{base}/admin/summary", params={"days": days}, headers=service_headers,
                                           timeout=3, allow_redirects=False)
                     result.raise_for_status()
                     data = result.json()
@@ -99,6 +101,21 @@ if role == "Admin":
                 if name == "Knowledge base":
                     st.metric("Successful indexing requests", data["indexed"])
                     st.metric("Failed indexing requests", data["failed"])
+                if data.get("daily"):
+                    import pandas as pd
+
+                    frame = pd.DataFrame(data["daily"]).rename(columns={
+                        "day": "Date", "denied": "Denied", "chats": "Completed chats",
+                        "indexed": "Indexed", "failed": "Failed", "success": "Success %"
+                    })
+                    series = ["Completed chats", "Denied"] if name == "Agent" else ["Indexed", "Failed", "Denied"]
+                    st.bar_chart(frame, x="Date", y=series, stack=False)
+                    if name == "Knowledge base":
+                        st.caption("Indexing success (%) · Excludes denied requests and days without attempts")
+                        if frame["Success %"].notna().any():
+                            st.scatter_chart(frame, x="Date", y="Success %")
+                        else:
+                            st.info("No indexing attempts in this period.")
 
 with st.sidebar:
     with st.expander("Agent memory"):

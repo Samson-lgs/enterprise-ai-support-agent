@@ -94,7 +94,7 @@ for message in st.session_state.messages:
 
         for proposal in message.get("pending_approvals", []):
             token = proposal["token"]
-            st.write("Ticket approval required")
+            st.write("Ticket request" if proposal.get("outcome") else "Ticket approval required")
             st.text(proposal["title"])
             st.text(proposal["description"])
             st.text("Priority: " + proposal["priority"])
@@ -186,3 +186,4 @@ if prompt:
             }
         )
     st.rerun()
+

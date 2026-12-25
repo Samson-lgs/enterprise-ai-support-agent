@@ -41,11 +41,12 @@ def test_approval_delivery(monkeypatch, tmp_path, code):
     ])
 
     async def scripted(self, llm_request, stream=False, **kwargs):
+        assert "language=Tamil" in str(llm_request.config.system_instruction)
         yield LlmResponse(content=types.Content(role="model", parts=[next(replies)]))
 
     monkeypatch.setattr(RetryingLlm, "generate_content_async", scripted)
     with TestClient(create_app(http_client_factory=offline_client)) as client:
-        chat = client.post("/chat", json={"message": "Please escalate to human support"})
+        chat = client.post("/chat", json={"message": "Please escalate to human support", "preferences": {"language": "Tamil"}})
         assert chat.status_code == 200, chat.text
         data = chat.json()
         proposal, = data["pending_approvals"]

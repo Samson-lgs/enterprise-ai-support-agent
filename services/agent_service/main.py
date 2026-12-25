@@ -54,7 +54,17 @@ class APIModel(BaseModel):
     )
 
 
+class Preferences(APIModel):
+    language: Literal["Auto", "Tamil", "English"] = "Auto"
+    detail: Literal["Auto", "Brief", "Detailed"] = "Auto"
+    platform: Literal["Auto", "Windows", "macOS", "Linux", "Android", "iOS"] = "Auto"
+
+
+_preferences = ContextVar("preferences", default=None)
+
+
 class ChatRequest(APIModel):
+    preferences: Preferences | None = None
     message: str = Field(min_length=1, max_length=4000)
     session_id: str | None = Field(
         default=None,
@@ -159,6 +169,24 @@ def _build_agent(
         if response_cache is not None
         else (None, None)
     )
+    cached_before = before_model_callback
+
+    async def with_preferences(callback_context, llm_request):
+        from agents.support_agent.guardrails import before_model_callback as guard
+
+        profile = _preferences.get()
+        if profile:
+            settings = ", ".join(
+                f"{key}={value}" for key, value in profile.model_dump().items() if value != "Auto"
+            )
+            if settings:
+                llm_request.append_instructions([
+                    f"User preferences unless overridden in this turn: {settings}."
+                ])
+        if cached_before:
+            return await cached_before(callback_context, llm_request)
+        return guard(callback_context, llm_request)
+
     async def create_support_ticket(title: str, description: str, priority: str = 'normal') -> dict:
         """Propose a ticket for explicit user approval; never execute it."""
         context = _approval_session.get()
@@ -174,7 +202,7 @@ def _build_agent(
         search_tool=make_rag_service_search_tool(client, rag_service_url),
         ticket_tool=create_support_ticket,
         model_factory=build_retrying_model,
-        before_model_callback_override=before_model_callback,
+        before_model_callback_override=with_preferences,
         after_model_callback_override=after_model_callback,
     )
 
@@ -296,6 +324,7 @@ def create_app(
         ticket_ids: list[str] = []
         turn_id = uuid4().hex
         proposals = []
+        preference_token = _preferences.set(payload.preferences)
         context_token = _approval_session.set((request.app.state.approvals, request.state.owner + ":" + session_id, proposals))
         try:
             async for event in runner.run_async(
@@ -369,6 +398,7 @@ def create_app(
             ) from exc
 
         finally:
+            _preferences.reset(preference_token)
             _approval_session.reset(context_token)
 
         if not final_text:

@@ -22,6 +22,26 @@ if "session_id" not in st.session_state:
     st.session_state.session_id = None
 
 with st.sidebar:
+    if os.getenv("ENABLE_PDF_UPLOAD") == "1":
+        from pdf_upload import pdf_documents
+
+        with st.expander("Add a PDF to shared knowledge"):
+            st.caption("Trusted text PDFs only. Other users can find this content.")
+            upload = st.file_uploader("PDF up to 5 MB and 20 pages", type=["pdf"])
+            if upload and st.button("Index this PDF"):
+                try:
+                    pages = pdf_documents(upload.name, upload.getvalue())
+                    url = os.getenv("RAG_SERVICE_URL", "http://127.0.0.1:8001")
+                    result = requests.post(
+                        url.rstrip("/") + "/ingest", json={"documents": pages}, timeout=60
+                    )
+                    result.raise_for_status()
+                    st.success(f"Indexed {len(pages)} pages with text.")
+                except requests.RequestException:
+                    st.error("Could not confirm indexing. Check the RAG service.")
+                except ValueError as error:
+                    st.error(str(error))
+
     st.subheader("Services")
     if st.button("Check service status"):
         services = (

@@ -108,7 +108,25 @@ if role == "Admin":
                         jobs = data["queue"]
                         st.caption(f"Notifications · {jobs.get('pending', 0)} queued · "
                                    f"{jobs.get('sending', 0)} in progress or interrupted · "
-                                   f"{jobs.get('failed', 0)} failed · {jobs.get('unknown', 0)} unknown")
+                                   f"{jobs.get('failed', 0) + jobs.get('rejected', 0)} failed · {jobs.get('unknown', 0)} unknown")
+                    for job in data.get("recovery", []):
+                        job_id = job["id"]
+                        key = f"{name}-{job_id}"
+                        st.caption(f"Rejected · {job['channel']} · {job['day']} · {job['metric']} · #{job_id}")
+                        confirmed = st.checkbox("Confirm one retry to the configured destination", key="confirm-"+key)
+                        if st.button("Requeue notification", disabled=not confirmed, key="retry-"+key) and confirmed:
+                            try:
+                                reply = requests.post(f"{base}/admin/recover/{job_id}", params={"confirmed": "true"},
+                                                      headers=service_headers, timeout=5, allow_redirects=False)
+                                if reply.status_code == 202:
+                                    st.success("Queued. Refresh to see the latest status.")
+                                else:
+                                    st.warning("Job unavailable. Refresh the dashboard.")
+                            except requests.RequestException:
+                                st.warning("Could not confirm. Check history before retrying.")
+                    if data.get("recoveries"):
+                        st.caption("Latest manual retries · Admin IDs are shortened hashes")
+                        st.dataframe(data["recoveries"], hide_index=True)
                     if data.get("history"):
                         st.caption("Latest 20 notification attempts · Accepted means provider acceptance only.")
                         st.dataframe(data["history"], hide_index=True)

@@ -7,6 +7,10 @@ import json
 import os
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
+from services.agent_service.approval import ApprovalStore, TicketProposal
+
+_approval_session = ContextVar('approval_session', default=None)
 from datetime import datetime, timezone
 from pathlib import Path
 from time import perf_counter
@@ -70,6 +74,13 @@ class ChatResponse(APIModel):
     answer: str
     citations: list[ChatCitation] = Field(default_factory=list)
     ticket_ids: list[str] = Field(default_factory=list)
+    pending_approvals: list[dict[str, str]] = Field(default_factory=list)
+
+
+class ApprovalRequest(APIModel):
+    session_id: str
+    token: str
+    approved: bool
 
 
 class FeedbackRequest(APIModel):
@@ -146,9 +157,20 @@ def _build_agent(
         if response_cache is not None
         else (None, None)
     )
+    async def create_support_ticket(title: str, description: str, priority: str = 'normal') -> dict:
+        """Propose a ticket for explicit user approval; never execute it."""
+        context = _approval_session.get()
+        if context is None:
+            return {'status': 'approval_required'}
+        store, session_id, proposals = context
+        proposal = TicketProposal(title, description, priority)
+        token = store.propose(session_id, proposal)
+        proposals.append({'token': token, 'title': title, 'description': description, 'priority': priority})
+        return {'status': 'approval_required'}
+
     return build_support_agent(
         search_tool=make_rag_service_search_tool(client, rag_service_url),
-        ticket_tool=make_slack_ticket_tool(client, slack_webhook_url),
+        ticket_tool=create_support_ticket,
         model_factory=build_retrying_model,
         before_model_callback_override=before_model_callback,
         after_model_callback_override=after_model_callback,
@@ -201,6 +223,7 @@ def create_app(
                 agent = agent_factory(client, rag_service_url, slack_webhook_url)
             application.state.session_service = session_service
             application.state.runner = create_runner(agent, session_service)
+            application.state.approvals = ApprovalStore()
             application.state.http_client = client
             application.state.response_cache = response_cache
             yield
@@ -264,6 +287,8 @@ def create_app(
         citations: dict[tuple[str, str, str], ChatCitation] = {}
         ticket_ids: list[str] = []
         turn_id = uuid4().hex
+        proposals = []
+        context_token = _approval_session.set((request.app.state.approvals, session_id, proposals))
         try:
             async for event in runner.run_async(
                 user_id=API_USER_ID,
@@ -335,6 +360,9 @@ def create_app(
                 detail="A dependent service request failed",
             ) from exc
 
+        finally:
+            _approval_session.reset(context_token)
+
         if not final_text:
             raise HTTPException(
                 status_code=502,
@@ -346,7 +374,22 @@ def create_app(
             answer=final_text,
             citations=list(citations.values()),
             ticket_ids=ticket_ids,
+            pending_approvals=proposals,
         )
+
+    @service.post("/approval", tags=["chat"])
+    async def decide_approval(payload: ApprovalRequest, request: Request):
+        from agents.support_agent.tools import make_slack_ticket_tool
+        try:
+            proposal = request.app.state.approvals.decide(
+                payload.session_id, payload.token, payload.approved
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Approval unavailable") from exc
+        if proposal is None:
+            return {"status": "rejected"}
+        execute = make_slack_ticket_tool(request.app.state.http_client, slack_webhook_url)
+        return await execute(proposal.title, proposal.description, proposal.priority)
 
     @service.post("/feedback", response_model=FeedbackResponse, tags=["feedback"])
     async def feedback(

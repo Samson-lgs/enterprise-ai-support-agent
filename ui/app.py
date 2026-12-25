@@ -104,6 +104,11 @@ if role == "Admin":
                     except (requests.RequestException, ValueError):
                         st.warning("Metrics unavailable")
                         continue
+                    if data.get("queue"):
+                        jobs = data["queue"]
+                        st.caption(f"Notifications · {jobs.get('pending', 0)} queued · "
+                                   f"{jobs.get('sending', 0)} in progress or interrupted · "
+                                   f"{jobs.get('failed', 0)} failed · {jobs.get('unknown', 0)} unknown")
                     if data.get("history"):
                         st.caption("Latest 20 notification attempts · Accepted means provider acceptance only.")
                         st.dataframe(data["history"], hide_index=True)

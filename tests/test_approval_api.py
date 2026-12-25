@@ -42,6 +42,11 @@ def test_ticket_requires_one_explicit_decision(monkeypatch, tmp_path, approved):
         decision = dict(session_id=data["session_id"], token=proposal["token"], approved=approved)
         for change, status in [({"session_id": "other"}, 404), ({"approved": "yes"}, 422)]:
             assert client.post("/approval", json=decision | change).status_code == status
+        cookies = dict(client.cookies)
+        client.cookies.clear()
+        assert client.post("/approval", json=decision).status_code == 404
+        assert client.post("/chat", json={"session_id": data["session_id"], "message": "Hi"}).status_code == 404
+        client.cookies.update(cookies)
         assert not log.exists()
         response = client.post("/approval", json=decision)
         assert response.status_code == 200, response.text
@@ -52,4 +57,5 @@ def test_ticket_requires_one_explicit_decision(monkeypatch, tmp_path, approved):
         else:
             assert response.json()["status"] == "rejected"
             assert not log.exists()
+
 

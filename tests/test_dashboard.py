@@ -49,6 +49,7 @@ def test_dashboard(config, subject):
 
     response = Mock()
     response.json.return_value = {"denied": 3, "indexed": 1, "failed": 2}
+    response.json.return_value["daily"] = [dict(day="2026-12-25", denied=1, chats=2, indexed=1, failed=1, success=50.0)]
     claims = Claims(iss="https://test.example", sub=subject, exp=4102444800)
     with patch("streamlit.user", claims), patch("requests.get", return_value=response) as get:
         app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "ui/app.py")).run()
@@ -83,3 +84,55 @@ def test_concurrent_workers_restart_and_isolation(config, monkeypatch):
     assert count(worker(False)) == 0
     monkeypatch.setenv("SUPPORT_OIDC_ISSUER", "https://other.example")
     assert count(worker(), "https://other.example") == 0
+
+
+def test_history(config):
+    app = FastAPI()
+
+    @app.post("/ingest")
+    def ingest(value: int):
+        return {}
+
+    install_access(app, rag=True)
+    client = TestClient(app)
+    def headers(user):
+        return {"X-Support-Gateway": "x"*40,
+                "X-Support-Principal": identity("https://test.example", user)}
+    admin = headers("admin")
+    path = "/admin/summary?days=7"
+    assert client.get(path, headers=headers("agent")).status_code == 403
+    assert client.get(path, headers=admin).json()["daily"][0]["success"] is None
+    client.post("/ingest?value=1", headers=admin)
+    client.post("/ingest", headers=admin)
+    row = client.get(path, headers=admin).json()["daily"][-1]
+    assert row["success"] == 50 and row["denied"] == 1
+    assert client.get("/admin/summary?days=90", headers=admin).status_code == 422
+
+
+def test_chat_windows(config):
+    import os
+    import sqlite3
+    from datetime import date, timedelta
+    from contextlib import closing
+
+    app = FastAPI()
+
+    @app.post("/chat")
+    def chat():
+        return {}
+
+    install_access(app)
+    client = TestClient(app)
+    headers = {"X-Support-Gateway": "x"*40,
+               "X-Support-Principal": identity("https://test.example", "admin")}
+    assert client.post("/chat", headers=headers).status_code == 200
+    with closing(sqlite3.connect(os.environ["SUPPORT_METRICS_DB"])) as db:
+        day = date.fromisoformat(db.execute("SELECT day FROM dashboard_daily WHERE metric='chats'").fetchone()[0])
+        db.execute("UPDATE dashboard_daily SET day=? WHERE metric='start'",
+                   ((day-timedelta(days=40)).isoformat(),))
+        db.commit()
+    for days in (7, 30):
+        rows = client.get(f"/admin/summary?days={days}", headers=headers).json()["daily"]
+        assert len(rows) == days
+        assert rows[0]["day"] == (day-timedelta(days=days-1)).isoformat()
+        assert rows[-1]["chats"] == 1 and sum(r["chats"] for r in rows) == 1

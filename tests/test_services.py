@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from importlib import import_module
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -12,9 +13,8 @@ import pytest
 pytest.importorskip("fastapi")
 httpx = pytest.importorskip("httpx")
 
-from fastapi.testclient import TestClient  # noqa: E402
-
-import services.rag_service.main as rag_service  # noqa: E402
+TestClient = pytest.importorskip("fastapi.testclient").TestClient
+rag_service = import_module("services.rag_service.main")
 
 
 def assert_process_time_header(response) -> None:

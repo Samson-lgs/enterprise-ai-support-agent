@@ -73,6 +73,33 @@ def forget_preferences():
         st.session_state.pop(key, None)
 
 
+if role == "Admin":
+    with st.expander("Admin dashboard", expanded=True):
+        st.caption("Per worker since startup. Denied requests are counted separately from indexing failures.")
+        st.button("Refresh dashboard")
+        for column, name, base in zip(st.columns(2), ("Agent", "Knowledge base"), (
+            AGENT_SERVICE_URL, os.getenv("RAG_SERVICE_URL", "http://127.0.0.1:8001").rstrip("/")
+        )):
+            with column:
+                st.subheader(name)
+                try:
+                    result = requests.get(f"{base}/admin/summary", headers=service_headers,
+                                          timeout=3, allow_redirects=False)
+                    result.raise_for_status()
+                    data = result.json()
+                    if not isinstance(data, dict) or not all(
+                        type(data.get(k)) is int and data[k] >= 0
+                        for k in ("denied", "indexed", "failed")
+                    ):
+                        raise ValueError
+                except (requests.RequestException, ValueError):
+                    st.warning("Metrics unavailable")
+                    continue
+                st.metric("Denied requests", data["denied"])
+                if name == "Knowledge base":
+                    st.metric("Successful indexing requests", data["indexed"])
+                    st.metric("Failed indexing requests", data["failed"])
+
 with st.sidebar:
     with st.expander("Agent memory"):
         st.caption("Optional defaults for new and current chats in this tab until the session ends.")

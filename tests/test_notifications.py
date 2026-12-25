@@ -41,6 +41,10 @@ def test_threshold(channels, monkeypatch, tmp_path):
     client = TestClient(app)
     for _ in range(3):
         assert client.get("/health?token=private").status_code == 401
+    from services.alert_queue import run_one
+    import os
+    while run_one(os.environ["SUPPORT_METRICS_DB"], ("agent", "https://test.example"), lambda *a: None):
+        pass
     web.return_value.request.assert_called_once()
     smtp.send_message.assert_called_once()
     for body in (web.return_value.request.call_args.args[2], smtp.send_message.call_args.args[0].get_content()):
@@ -85,6 +89,17 @@ def test_retry_history(channels, monkeypatch, tmp_path):
 
     with patch("services.notifications.time.sleep") as sleep:
         assert client().get("/health").status_code == 401
+        web.assert_not_called()
+        from threading import Event
+        done = Event()
+        with client() as restarted:
+            import sqlite3
+            from contextlib import closing
+            with closing(sqlite3.connect(tmp_path / "history.db")) as db:
+                for _ in range(100):
+                    if db.execute("SELECT COUNT(*) FROM alert_attempts").fetchone()[0] == 4:
+                        break
+                    done.wait(0.03)
         assert sleep.call_count == 2
     smtp.send_message.assert_called_once()
     headers = {"X-Support-Gateway": "x"*40,
@@ -94,8 +109,8 @@ def test_retry_history(channels, monkeypatch, tmp_path):
     assert "private" not in result.text
     rows = result.json()["history"]
     assert [(r["Channel"], r["Attempt"], r["Status"]) for r in rows] == [
-        ("EMAIL", 1, "accepted"), ("SLACK", 3, "failed"),
-        ("SLACK", 2, "retrying"), ("SLACK", 1, "retrying")]
+        ("SLACK", 3, "failed"), ("SLACK", 2, "retrying"),
+        ("SLACK", 1, "retrying"), ("EMAIL", 1, "accepted")]
     headers["X-Support-Principal"] = identity("https://test.example", "user")
     assert client().get(path, headers=headers).status_code == 403
 
@@ -109,3 +124,49 @@ def test_smtp_recovery(channels):
     sleep.assert_called_once_with(1)
     assert smtp.send_message.call_count == 2
     web.return_value.request.assert_called_once()
+
+
+def test_queue_racing_workers(channels, tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from contextlib import closing
+    import sqlite3
+    from services.alert_queue import enqueue, initialize, run_one
+
+    path = tmp_path / "queue.db"
+    scope = ("rag", "https://test.example")
+    with closing(sqlite3.connect(path)) as conn, conn:
+        initialize(conn)
+        for _ in range(2):
+            enqueue(conn, scope, "failed", "2026-12-25", 3)
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        assert sum(pool.map(lambda _: run_one(path, scope, lambda *a: None), range(12))) == 2
+    channels[0].return_value.request.assert_called_once()
+    channels[2].send_message.assert_called_once()
+
+
+def test_slow_provider_does_not_block_response(channels, monkeypatch, tmp_path):
+    from threading import Event
+    from concurrent.futures import ThreadPoolExecutor
+
+    monkeypatch.setenv("SUPPORT_METRICS_DB", str(tmp_path / "queue.db"))
+    monkeypatch.setenv("SUPPORT_OIDC_ISSUER", "https://test.example")
+    monkeypatch.setenv("SUPPORT_GATEWAY_KEY", "x"*40)
+    monkeypatch.setenv("SUPPORT_ALERT_DENIED", "1")
+    started, release = Event(), Event()
+
+    def slow(message):
+        started.set()
+        release.wait(8)
+        return {}
+
+    channels[2].send_message.side_effect = slow
+    app = FastAPI()
+    install_access(app)
+    with TestClient(app) as client, ThreadPoolExecutor(max_workers=1) as pool:
+        response = pool.submit(client.get, "/health")
+        try:
+            assert started.wait(4)
+            assert response.result(timeout=1).status_code == 401
+            assert client.get("/health").status_code == 401
+        finally:
+            release.set()

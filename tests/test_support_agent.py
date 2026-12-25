@@ -260,6 +260,8 @@ def test_support_agent_has_rag_tool_and_grounding_instructions() -> None:
     assert {agent.name for agent in root_agent.sub_agents} == {
         "knowledge_agent",
         "escalation_agent",
+        "diagnostic_agent",
+        "resolution_agent",
     }
     specialists = {agent.name: agent for agent in root_agent.sub_agents}
     assert [tool.__name__ for tool in specialists["knowledge_agent"].tools] == [
@@ -280,3 +282,4 @@ def test_support_agent_has_rag_tool_and_grounding_instructions() -> None:
         and agent.before_tool_callback is before_tool_callback
         for agent in specialists.values()
     )
+

@@ -450,8 +450,18 @@ def create_app(
             rating=payload.rating,
         )
 
+    gateway = os.getenv("SUPPORT_GATEWAY_KEY", "")
+    enterprise = "SUPPORT_OIDC_ISSUER" in os.environ or "SUPPORT_GATEWAY_KEY" in os.environ
+    if enterprise and len(gateway) < 32:
+        raise ValueError("Enterprise mode requires a strong SUPPORT_GATEWAY_KEY")
+
     @service.middleware("http")
     async def bind_client(request: Request, call_next):
+        if enterprise and request.url.path != "/health":
+            supplied = request.headers.get("X-Support-Gateway", "")
+            if not secrets.compare_digest(supplied.encode(), gateway.encode()):
+                from fastapi.responses import JSONResponse
+                return JSONResponse({"detail": "Unauthorized"}, status_code=401)
         key = request.headers.get("X-Client-Token") or request.cookies.get("support_client")
         new = not key or len(key) < 32
         if new:
@@ -467,4 +477,5 @@ def create_app(
 
 
 app = create_app()
+
 

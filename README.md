@@ -481,3 +481,17 @@ The action queues a new delivery cycle and does not confirm delivery.
 Unknown, interrupted, accepted and legacy failed jobs are excluded.
 The dashboard shows the latest 20 manual actions per service and issuer
 with UTC time, shortened administrator hash and current job state.
+
+### Production Compose overlay
+
+Run docker compose -f docker-compose.yml -f compose.production.yml up -d --build
+on a private Docker host behind an HTTPS reverse proxy supporting WebSockets.
+Forward only the UI on 127.0.0.1:8501. Keep all other ports private.
+Inject the required variables from the host secret manager. SUPPORT_AUTH_FILE
+must point outside the checkout to the OIDC secrets.toml readable by UID 10001.
+Use the exact HTTPS origin plus /oauth2callback as the registered redirect.
+Use an allowed admin subject, a random gateway key and a supported model ID.
+The overlay sets SUPPORT_ENV=production and persistent per-service metrics.
+The minimal /ready probe reports one boolean. Detailed /health requires access.
+Verify sign-in and sign-out, a denied user, ingestion, grounded chat and restart
+before routing users. Never commit credentials or include them in build context.

@@ -1,0 +1,65 @@
+from unittest.mock import patch
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from services.access import install_access
+from services.notifications import notify
+
+
+@pytest.fixture(autouse=True)
+def channels(monkeypatch):
+    for name, value in dict(SLACK_ENABLED="1", EMAIL_ENABLED="1", SMTP_HOST="smtp.example",
+                            SMTP_USER="test", SMTP_PASSWORD="private", FROM="a@example.org",
+                            TO="b@example.org", SLACK_WEBHOOK="https://hooks.slack.com/services/a/b/private").items():
+        monkeypatch.setenv("SUPPORT_ALERT_" + name, value)
+    with patch("services.notifications.HTTPSConnection") as web, patch("smtplib.SMTP_SSL") as mail:
+        response = web.return_value.getresponse.return_value
+        response.status = 200
+        response.read.return_value = b"ok"
+        smtp = mail.return_value.__enter__.return_value
+        smtp.send_message.return_value = {}
+        yield web, mail, smtp
+
+
+def test_disabled(channels, monkeypatch):
+    for name in ("EMAIL", "SLACK"):
+        monkeypatch.delenv(f"SUPPORT_ALERT_{name}_ENABLED")
+    notify("rag", "failed", "2026-12-25", 3)
+    assert not any(mock.called for mock in channels)
+
+
+def test_threshold(channels, monkeypatch, tmp_path):
+    web, mail, smtp = channels
+    monkeypatch.setenv("SUPPORT_METRICS_DB", str(tmp_path / "db"))
+    monkeypatch.setenv("SUPPORT_OIDC_ISSUER", "https://test.example")
+    monkeypatch.setenv("SUPPORT_GATEWAY_KEY", "a"*40)
+    monkeypatch.setenv("SUPPORT_ALERT_DENIED", "2")
+    app = FastAPI()
+    install_access(app)
+    client = TestClient(app)
+    for _ in range(3):
+        assert client.get("/health?token=private").status_code == 401
+    web.return_value.request.assert_called_once()
+    smtp.send_message.assert_called_once()
+    for body in (web.return_value.request.call_args.args[2], smtp.send_message.call_args.args[0].get_content()):
+        assert "2 access denials" in body and "private" not in body
+
+
+def test_invalid_webhook_isolated(channels, monkeypatch, caplog):
+    web, mail, smtp = channels
+    monkeypatch.setenv("SUPPORT_ALERT_SLACK_WEBHOOK", "https://example.org/private")
+    notify("rag", "failed", "2026-12-25", 3)
+    web.assert_not_called()
+    smtp.send_message.assert_called_once()
+    assert "failed channel=SLACK" in caplog.text
+
+
+def test_failure_redaction(channels, caplog):
+    web, mail, smtp = channels
+    web.side_effect = OSError("private")
+    smtp.login.side_effect = OSError("private")
+    notify("agent", "denied", "2026-12-25", 10)
+    assert caplog.text.count("Alert delivery failed") == 2
+    assert "private" not in caplog.text

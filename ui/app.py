@@ -18,8 +18,12 @@ st.set_page_config(page_title="Enterprise AI Support")
 st.title("Enterprise AI Support")
 st.caption("Ask a support question, review its sources, and rate the response.")
 
+role = None
 issuer = os.getenv("SUPPORT_OIDC_ISSUER")
-if issuer is None and "SUPPORT_GATEWAY_KEY" in os.environ:
+if issuer is None and any(k in os.environ for k in (
+    "SUPPORT_GATEWAY_KEY", "SUPPORT_AGENT_SUBJECTS", "SUPPORT_ADMIN_SUBJECTS",
+    "SUPPORT_ALLOWED_SUBJECTS",
+)):
     st.error("Missing SUPPORT_OIDC_ISSUER.")
     st.stop()
 if issuer is not None:
@@ -38,6 +42,10 @@ if issuer is not None:
         st.error("Access denied or session expired.")
         st.button("Sign out", on_click=st.logout)
         st.stop()
+    from services.access import identity as principal_id, role_for
+    principal = principal_id(issuer, subject)
+    role = role_for(principal)
+    st.sidebar.caption(f"Role · {role}")
     identity = (issuer, subject)
     if st.session_state.get("identity") != identity:
         st.session_state.clear()
@@ -55,6 +63,9 @@ client_headers = {"X-Client-Token": st.session_state.client_token}
 
 if issuer is not None:
     client_headers["X-Support-Gateway"] = gateway
+    client_headers["X-Support-Principal"] = principal
+
+service_headers = client_headers if issuer is not None else {}
 
 
 def forget_preferences():
@@ -75,7 +86,7 @@ with st.sidebar:
             st.caption("Saved · " + " / ".join(st.session_state.preferences.values()))
             st.button("Forget preferences", on_click=forget_preferences)
 
-    if os.getenv("ENABLE_PDF_UPLOAD") == "1":
+    if os.getenv("ENABLE_PDF_UPLOAD") == "1" and role in (None, "Admin"):
         from pdf_upload import pdf_documents
 
         with st.expander("Add a PDF to shared knowledge"):
@@ -86,7 +97,7 @@ with st.sidebar:
                     pages = pdf_documents(upload.name, upload.getvalue())
                     url = os.getenv("RAG_SERVICE_URL", "http://127.0.0.1:8001")
                     result = requests.post(
-                        url.rstrip("/") + "/ingest", json={"documents": pages}, timeout=60
+                        url.rstrip("/") + "/ingest", headers=service_headers, allow_redirects=False, json={"documents": pages}, timeout=60
                     )
                     result.raise_for_status()
                     st.success(f"Indexed {len(pages)} pages with text.")
@@ -95,8 +106,9 @@ with st.sidebar:
                 except ValueError as error:
                     st.error(str(error))
 
-    st.subheader("Services")
-    if st.button("Check service status"):
+    if role != "User":
+        st.subheader("Services")
+    if role != "User" and st.button("Check service status"):
         services = (
             (
                 "RAG service",
@@ -106,7 +118,7 @@ with st.sidebar:
         )
         for name, base_url in services:
             try:
-                response = requests.get(f"{base_url}/health", timeout=3)
+                response = requests.get(f"{base_url}/health", headers=service_headers, allow_redirects=False, timeout=3)
                 response.raise_for_status()
                 status = response.json()
             except requests.RequestException as exc:
@@ -161,7 +173,7 @@ for message in st.session_state.messages:
                 try:
                     decision = requests.post(
                         f"{AGENT_SERVICE_URL}/approval",
-                        headers=client_headers,
+                        headers=client_headers, allow_redirects=False,
                         json={"session_id": message["session_id"],
                               "token": token, "approved": approved},
                         timeout=15,
@@ -189,7 +201,7 @@ for message in st.session_state.messages:
                     try:
                         feedback_response = requests.post(
                             f"{AGENT_SERVICE_URL}/feedback",
-                            headers=client_headers,
+                            headers=client_headers, allow_redirects=False,
                             json={
                                 "session_id": session_id,
                                 "turn_id": turn_id,
@@ -216,7 +228,7 @@ if prompt:
     try:
         response = requests.post(
             f"{AGENT_SERVICE_URL}/chat",
-            headers=client_headers,
+            headers=client_headers, allow_redirects=False,
             json=payload,
             timeout=60,
         )

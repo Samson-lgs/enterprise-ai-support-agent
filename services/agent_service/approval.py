@@ -1,10 +1,10 @@
 """SQLite approval primitives; callers must authenticate session ownership."""
+import sqlite3
 from dataclasses import dataclass
+from hashlib import sha256
 from secrets import token_urlsafe
 from threading import Lock
 from time import time
-import sqlite3
-from hashlib import sha256
 
 
 @dataclass(frozen=True)

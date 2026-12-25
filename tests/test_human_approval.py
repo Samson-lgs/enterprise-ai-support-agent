@@ -1,4 +1,5 @@
 import pytest
+
 from services.agent_service import approval
 from services.agent_service.approval import ApprovalStore, TicketProposal
 
@@ -49,6 +50,7 @@ def test_unknown_token():
 @pytest.mark.parametrize("value", [1, 0, "yes", "true", "false", None])
 def test_decision_requires_json_boolean(value):
     from pydantic import ValidationError
+
     from services.agent_service.main import ApprovalRequest
 
     with pytest.raises(ValidationError):

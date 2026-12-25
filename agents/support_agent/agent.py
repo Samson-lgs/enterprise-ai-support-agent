@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-import os
 import asyncio
 import inspect
+import os
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -20,9 +20,10 @@ from .guardrails import (
     SUPPORT_AGENT_INSTRUCTION,
     before_model_callback,
     before_tool_callback,
+    contains_prompt_injection,
+    redact_pii,
 )
 from .problem_solver import Step, execute_plan
-from .guardrails import contains_prompt_injection, redact_pii
 from .tools import create_support_ticket, search_knowledge_base
 
 SupportTool = Callable[..., Any]
@@ -151,3 +152,4 @@ def build_support_agent(
 
 
 root_agent = build_support_agent()
+

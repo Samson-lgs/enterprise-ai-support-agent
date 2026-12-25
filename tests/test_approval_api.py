@@ -39,7 +39,7 @@ def test_ticket_requires_one_explicit_decision(monkeypatch, tmp_path, approved):
         data = chat.json()
         assert data["ticket_ids"] == []
         proposal, = data["pending_approvals"]
-        decision = dict(session_id=data["session_id"], token=proposal["token"], approved=approved)
+        decision = {"session_id": data["session_id"], "token": proposal["token"], "approved": approved}
         for change, status in [({"session_id": "other"}, 404), ({"approved": "yes"}, 422)]:
             assert client.post("/approval", json=decision | change).status_code == status
         cookies = dict(client.cookies)

@@ -12,9 +12,9 @@ import pytest
 pytest.importorskip("fastapi")
 httpx = pytest.importorskip("httpx")
 
-from fastapi.testclient import TestClient
+from fastapi.testclient import TestClient  # noqa: E402
 
-import services.rag_service.main as rag_service
+import services.rag_service.main as rag_service  # noqa: E402
 
 
 def assert_process_time_header(response) -> None:
@@ -615,7 +615,7 @@ def test_pdf_page_through_chat(rag_client, agent_client, monkeypatch):
 def test_repeated_pdf_requires_distinct_pages(rag_client, sections):
     client, store, *_ = rag_client
     documents = [
-        dict(source_filename="guide.pdf", section=section, content="Example")
+        {"source_filename": "guide.pdf", "section": section, "content": "Example"}
         for section in sections
     ]
     assert client.post("/ingest", json={"documents": documents}).status_code == 422

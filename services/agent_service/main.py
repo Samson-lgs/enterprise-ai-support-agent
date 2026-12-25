@@ -3,17 +3,14 @@
 from __future__ import annotations
 
 import asyncio
-import secrets
-from hashlib import sha256
 import json
 import os
+import secrets
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
-from services.agent_service.approval import ApprovalStore, TicketProposal
-
-_approval_session = ContextVar('approval_session', default=None)
 from datetime import datetime, timezone
+from hashlib import sha256
 from pathlib import Path
 from time import perf_counter
 from typing import Literal
@@ -30,12 +27,14 @@ from google.genai import types
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.engine import make_url
 
+from services.agent_service.approval import ApprovalStore, TicketProposal
 from services.agent_service.cache import (
     ResponseCache,
     create_model_cache_callbacks,
     create_response_cache,
 )
 
+_approval_session = ContextVar("approval_session", default=None)
 APP_NAME = "enterprise_support_agent"
 
 
@@ -150,7 +149,6 @@ def _build_agent(
     from agents.support_agent.agent import build_support_agent
     from agents.support_agent.tools import (
         make_rag_service_search_tool,
-        make_slack_ticket_tool,
     )
     from services.agent_service.retries import build_retrying_model
 
@@ -439,4 +437,5 @@ def create_app(
 
 
 app = create_app()
+
 

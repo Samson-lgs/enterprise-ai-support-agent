@@ -56,6 +56,7 @@ def test_dashboard(config, subject):
         assert not app.exception
         assert get.call_count == (2 if subject == "admin" else 0)
         assert len(app.metric) == (4 if subject == "admin" else 0)
+        assert len(app.get("download_button")) == (2 if subject == "admin" else 0)
 
 
 def test_concurrent_workers_restart_and_isolation(config, monkeypatch):
@@ -136,3 +137,24 @@ def test_chat_windows(config):
         assert len(rows) == days
         assert rows[0]["day"] == (day-timedelta(days=days-1)).isoformat()
         assert rows[-1]["chats"] == 1 and sum(r["chats"] for r in rows) == 1
+
+
+@pytest.mark.parametrize("days", [7, 30])
+def test_downloads(days):
+    import csv
+    from io import BytesIO, StringIO
+    from pypdf import PdfReader
+    from services.reports import export_reports
+
+    rows = [dict(day=f"2026-06-{i:02}", chats=4, indexed=3, failed=1,
+                 denied=2, message="private") for i in range(1, days+1)]
+    rows[0].update(indexed=0, failed=0)
+    raw, pdf = export_reports(rows[1:], rows, days)
+    data = list(csv.reader(StringIO(raw.decode("utf-8-sig"))))
+    assert len(data) == days+1 and data[1][1] == data[1][-1] == ""
+    assert data[-1][-1] == "75.0"
+    reader = PdfReader(BytesIO(pdf))
+    assert len(reader.pages) == 1
+    text = reader.pages[0].extract_text()
+    assert all(row["day"] in text for row in rows)
+    assert "75.0" in text and "private" not in text and b"private" not in raw

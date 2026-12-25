@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import secrets
+import time
 
 import requests
 import streamlit as st
@@ -17,6 +18,32 @@ st.set_page_config(page_title="Enterprise AI Support")
 st.title("Enterprise AI Support")
 st.caption("Ask a support question, review its sources, and rate the response.")
 
+issuer = os.getenv("SUPPORT_OIDC_ISSUER")
+if issuer is None and "SUPPORT_GATEWAY_KEY" in os.environ:
+    st.error("Missing SUPPORT_OIDC_ISSUER.")
+    st.stop()
+if issuer is not None:
+    gateway = os.getenv("SUPPORT_GATEWAY_KEY", "")
+    allowed = {v.strip() for v in os.getenv("SUPPORT_ALLOWED_SUBJECTS", "").split(",") if v.strip()}
+    if not issuer.startswith("https://") or not allowed or len(gateway) < 32:
+        st.error("Incomplete enterprise login configuration.")
+        st.stop()
+    if not st.user.is_logged_in:
+        st.button("Sign in with your organization", on_click=st.login)
+        st.stop()
+    subject = st.user.get("sub")
+    expiry = st.user.get("exp")
+    if (st.user.get("iss") != issuer or subject not in allowed
+            or not isinstance(expiry, int) or expiry <= time.time()):
+        st.error("Access denied or session expired.")
+        st.button("Sign out", on_click=st.logout)
+        st.stop()
+    identity = (issuer, subject)
+    if st.session_state.get("identity") != identity:
+        st.session_state.clear()
+        st.session_state.identity = identity
+    st.sidebar.button("Sign out", on_click=st.logout)
+
 if "messages" not in st.session_state:
     st.session_state.messages = []
 if "session_id" not in st.session_state:
@@ -25,6 +52,10 @@ if "session_id" not in st.session_state:
 if "client_token" not in st.session_state:
     st.session_state.client_token = secrets.token_urlsafe(32)
 client_headers = {"X-Client-Token": st.session_state.client_token}
+
+if issuer is not None:
+    client_headers["X-Support-Gateway"] = gateway
+
 
 def forget_preferences():
     for key in ("preferences", "language", "detail", "platform"):
@@ -213,5 +244,6 @@ if prompt:
             }
         )
     st.rerun()
+
 
 

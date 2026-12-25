@@ -74,65 +74,76 @@ def forget_preferences():
 
 
 if role == "Admin":
-    with st.expander("Admin dashboard", expanded=True):
-        st.caption("Totals across workers sharing the same database. Denied requests are counted separately from indexing failures.")
-        days = st.radio("Daily trends · IST", (7, 30), format_func=lambda n: f"{n} days", horizontal=True)
-        st.caption("History starts when tracking begins. Today is partial. Totals cover all time.")
-        st.button("Refresh dashboard")
-        reports = {}
-        for column, name, base in zip(st.columns(2), ("Agent", "Knowledge base"), (
-            AGENT_SERVICE_URL, os.getenv("RAG_SERVICE_URL", "http://127.0.0.1:8001").rstrip("/")
-        )):
-            with column:
-                st.subheader(name)
-                try:
-                    result = requests.get(f"{base}/admin/summary", params={"days": days}, headers=service_headers,
-                                          timeout=3, allow_redirects=False)
-                    result.raise_for_status()
-                    data = result.json()
-                    if not isinstance(data, dict) or not all(
-                        type(data.get(k)) is int and data[k] >= 0
-                        for k in ("denied", "indexed", "failed")
-                    ):
-                        raise ValueError
-                except (requests.RequestException, ValueError):
-                    st.warning("Metrics unavailable")
-                    continue
-                st.metric("Denied requests", data["denied"])
-                if name == "Knowledge base":
-                    st.metric("Successful indexing requests", data["indexed"])
-                    st.metric("Failed indexing requests", data["failed"])
-                if data.get("daily"):
-                    reports[name] = data["daily"]
-                    import pandas as pd
-
-                    frame = pd.DataFrame(data["daily"]).rename(columns={
-                        "day": "Date", "denied": "Denied", "chats": "Completed chats",
-                        "indexed": "Indexed", "failed": "Failed", "success": "Success %"
-                    })
-                    series = ["Completed chats", "Denied"] if name == "Agent" else ["Indexed", "Failed", "Denied"]
-                    st.bar_chart(frame, x="Date", y=series, stack=False)
+    @st.fragment(run_every=60)
+    def admin_dashboard():
+        if time.time() >= expiry:
+            st.rerun()
+            return
+        with st.expander("Admin dashboard", expanded=True):
+            st.caption("Totals across workers sharing the same database. Denied requests are counted separately from indexing failures.")
+            days = st.radio("Daily trends · IST", (7, 30), format_func=lambda n: f"{n} days", horizontal=True)
+            st.caption("History starts when tracking begins. Today is partial. Totals cover all time.")
+            st.caption("Alerts refresh every 60 seconds while this dashboard is open. Daily counts reset at midnight IST.")
+            st.button("Refresh dashboard")
+            reports = {}
+            for column, name, base in zip(st.columns(2), ("Agent", "Knowledge base"), (
+                AGENT_SERVICE_URL, os.getenv("RAG_SERVICE_URL", "http://127.0.0.1:8001").rstrip("/")
+            )):
+                with column:
+                    st.subheader(name)
+                    try:
+                        result = requests.get(f"{base}/admin/summary", params={"days": days}, headers=service_headers,
+                                              timeout=3, allow_redirects=False)
+                        result.raise_for_status()
+                        data = result.json()
+                        if not isinstance(data, dict) or not all(
+                            type(data.get(k)) is int and data[k] >= 0
+                            for k in ("denied", "indexed", "failed")
+                        ):
+                            raise ValueError
+                    except (requests.RequestException, ValueError):
+                        st.warning("Metrics unavailable")
+                        continue
+                    for alert in data.get("alerts", []):
+                        label = {"denied": "access denials", "failed": "indexing failures"}[alert["metric"]]
+                        st.warning(f"Today (IST) · {alert['count']} {label} · Daily threshold {alert['limit']}")
+                    st.metric("Denied requests", data["denied"])
                     if name == "Knowledge base":
-                        st.caption("Indexing success (%) · Excludes denied requests and days without attempts")
-                        if frame["Success %"].notna().any():
-                            st.scatter_chart(frame, x="Date", y="Success %")
-                        else:
-                            st.info("No indexing attempts in this period.")
+                        st.metric("Successful indexing requests", data["indexed"])
+                        st.metric("Failed indexing requests", data["failed"])
+                    if data.get("daily"):
+                        reports[name] = data["daily"]
+                        import pandas as pd
 
-        if len(reports) == 2:
-            from services.reports import export_reports
+                        frame = pd.DataFrame(data["daily"]).rename(columns={
+                            "day": "Date", "denied": "Denied", "chats": "Completed chats",
+                            "indexed": "Indexed", "failed": "Failed", "success": "Success %"
+                        })
+                        series = ["Completed chats", "Denied"] if name == "Agent" else ["Indexed", "Failed", "Denied"]
+                        st.bar_chart(frame, x="Date", y=series, stack=False)
+                        if name == "Knowledge base":
+                            st.caption("Indexing success (%) · Excludes denied requests and days without attempts")
+                            if frame["Success %"].notna().any():
+                                st.scatter_chart(frame, x="Date", y="Success %")
+                            else:
+                                st.info("No indexing attempts in this period.")
 
-            try:
-                csv_bytes, pdf_bytes = export_reports(reports["Agent"], reports["Knowledge base"], days)
-            except (ValueError, KeyError, TypeError):
-                st.warning("Report unavailable. Refresh the dashboard.")
+            if len(reports) == 2:
+                from services.reports import export_reports
+
+                try:
+                    csv_bytes, pdf_bytes = export_reports(reports["Agent"], reports["Knowledge base"], days)
+                except (ValueError, KeyError, TypeError):
+                    st.warning("Report unavailable. Refresh the dashboard.")
+                else:
+                    left, right = st.columns(2)
+                    filename = f"support-analytics-{days}d"
+                    left.download_button("Download CSV", csv_bytes, filename + ".csv", "text/csv", on_click="ignore")
+                    right.download_button("Download PDF", pdf_bytes, filename + ".pdf", "application/pdf", on_click="ignore")
             else:
-                left, right = st.columns(2)
-                filename = f"support-analytics-{days}d"
-                left.download_button("Download CSV", csv_bytes, filename + ".csv", "text/csv", on_click="ignore")
-                right.download_button("Download PDF", pdf_bytes, filename + ".pdf", "application/pdf", on_click="ignore")
-        else:
-            st.caption("Downloads require daily data from both services.")
+                st.caption("Downloads require daily data from both services.")
+
+    admin_dashboard()
 
 with st.sidebar:
     with st.expander("Agent memory"):

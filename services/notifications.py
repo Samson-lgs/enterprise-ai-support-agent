@@ -12,7 +12,11 @@ from http.client import HTTPSConnection
 log = logging.getLogger("support.notifications")
 
 
-class RateLimited(Exception):
+class Rejected(Exception):
+    pass
+
+
+class RateLimited(Rejected):
     pass
 
 
@@ -29,6 +33,8 @@ def slack(text):
             delay = int(response.getheader("Retry-After", "1"))
             if 0 <= delay <= 5:
                 raise RateLimited(max(1, delay))
+        if response.status in (400, 401, 403, 404, 410, 429):
+            raise Rejected
         if response.status != 200 or response.read(64).strip() != b"ok":
             raise ValueError("Slack rejected notification")
     finally:
@@ -41,11 +47,14 @@ def email(text):
     message["From"] = os.environ["SUPPORT_ALERT_FROM"]
     message["To"] = os.environ["SUPPORT_ALERT_TO"]
     message.set_content(text)
-    with smtplib.SMTP_SSL(os.environ["SUPPORT_ALERT_SMTP_HOST"], 465,
-                          timeout=5, context=ssl.create_default_context()) as smtp:
+    smtp = smtplib.SMTP_SSL(os.environ["SUPPORT_ALERT_SMTP_HOST"], 465,
+                          timeout=5, context=ssl.create_default_context())
+    try:
         smtp.login(os.environ["SUPPORT_ALERT_SMTP_USER"], os.environ["SUPPORT_ALERT_SMTP_PASSWORD"])
         if smtp.send_message(message):
-            raise ValueError("Recipient rejected")
+            raise ValueError("Partial delivery")
+    finally:
+        smtp.close()
 
 
 def retry_delay(exc, attempt):
@@ -75,7 +84,10 @@ def notify(service, metric, day, count, *, record=None, only=None):
             except Exception as exc:
                 if attempt < 3:
                     delay = retry_delay(exc, attempt)
-                status = "retrying" if delay is not None else "failed"
+                rejected = isinstance(exc, (Rejected, smtplib.SMTPRecipientsRefused,
+                                             smtplib.SMTPDataError, smtplib.SMTPAuthenticationError,
+                                             smtplib.SMTPSenderRefused))
+                status = "retrying" if delay is not None else ("failed" if rejected else "unknown")
                 log.warning("Alert delivery failed channel=%s service=%s attempt=%d", channel, service, attempt)
             else:
                 status = "accepted"

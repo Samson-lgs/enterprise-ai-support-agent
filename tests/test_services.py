@@ -260,7 +260,11 @@ def test_agent_health_and_chat_keep_session_state(agent_client) -> None:
     assert runner.messages == [(session_id, "Hello"), (session_id, "Continue")]
 
 
-def test_agent_chat_returns_retrieval_citations_and_ticket_ids(agent_client) -> None:
+@pytest.mark.parametrize("diagnostic", [False, True])
+def test_agent_chat_returns_retrieval_citations_and_ticket_ids(agent_client, diagnostic) -> None:
+    row = {"source_filename": "identity.md", "section": "SSO", "chunk_id": "identity.md::c0"}
+    batch = {"results": [row]}
+    output = {"evidence": [batch, {}, batch]} if diagnostic else batch
     client, runner = agent_client
     from google.genai import types
 
@@ -271,18 +275,8 @@ def test_agent_chat_returns_retrieval_citations_and_ticket_ids(agent_client) -> 
                 parts=[
                     types.Part(
                         function_response=types.FunctionResponse(
-                            name="search_knowledge_base",
-                            response={
-                                "output": {
-                                    "results": [
-                                        {
-                                            "source_filename": "identity.md",
-                                            "section": "SSO",
-                                            "chunk_id": "identity.md::c0",
-                                        }
-                                    ]
-                                }
-                            },
+                            name="investigate_issue" if diagnostic else "search_knowledge_base",
+                            response={"output": output},
                         )
                     ),
                     types.Part(

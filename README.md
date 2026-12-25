@@ -464,5 +464,11 @@ After approving the destinations, enable only the channels you need.
   attempts per service and issuer, independent of the chart date range.
   Accepted means the provider accepted the request. No inbox receipt is tracked.
   Only service, date, count and category are included. Check support.notifications
-  logs for failures. Delivery runs off the event loop but may delay the triggering
-  response. Dashboard alerts remain available independently.
+  logs for failures. The threshold transaction adds one SQLite job per enabled channel.
+  The ASGI lifespan worker polls once a second and sends independently of the
+  triggering response. Keep lifespan enabled and mount SUPPORT_METRICS_DB on
+  persistent local storage. Pending jobs resume on restart when the channel is
+  enabled. Workers must share the same approved destinations. Review pending
+  jobs before changing a destination. Jobs interrupted after claiming stay
+  marked sending to prevent duplicate delivery. Check provider records before
+  any manual follow-up. The admin dashboard shows queue counts and history.

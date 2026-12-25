@@ -406,3 +406,24 @@ a temporary filesystem for `/tmp`, dropped Linux capabilities, and
 To use a host Ollama instance from the Agent container, set
 `GOOGLE_ADK_MODEL=ollama_chat/llama3.2:latest` and configure
 `OLLAMA_API_BASE_DOCKER=http://host.docker.internal:11434` in `.env`.
+
+
+## Optional enterprise sign-in
+
+Install the UI extra and expose only Streamlit over HTTPS. Keep Agent and RAG on
+a private network restricted to trusted services. RAG has no login checks and
+its document index is shared. Leave PDF upload disabled for read-only users.
+
+Set SUPPORT_OIDC_ISSUER to the exact HTTPS issuer and SUPPORT_GATEWAY_KEY to
+the same random secret (at least 32 random bytes encoded as hex) on both UI
+and Agent. Configure SUPPORT_ALLOWED_SUBJECTS on the UI with comma-separated
+OIDC subject IDs for that issuer. Removing both mode variables restores local
+development mode without authentication. Enforce these settings in deployment.
+
+Configure Streamlit's [auth] section in an untracked secrets.toml with
+redirect_uri (HTTPS app origin followed by /oauth2callback), cookie_secret,
+client_id, client_secret and server_metadata_url for that issuer. Register the
+same callback with the provider. Require iss, sub and exp claims. Restart both
+services and verify sign-in, logout and rejection of a nonmember before use.
+The gateway key authenticates the UI service. Individual user authorization
+runs in Streamlit on rerun. Keep the key out of browsers and logs.

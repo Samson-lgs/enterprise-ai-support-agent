@@ -107,6 +107,9 @@ def make_rag_service_search_tool(
 
         response = await client.post(
             f"{base_url}/retrieve",
+            headers={"X-Support-Gateway": os.environ["SUPPORT_GATEWAY_KEY"]}
+            if "SUPPORT_GATEWAY_KEY" in os.environ else {},
+            follow_redirects=False,
             json={"query": query, "k": limit},
         )
         response.raise_for_status()
@@ -281,3 +284,4 @@ def make_slack_ticket_tool(
         }
 
     return create_support_ticket
+

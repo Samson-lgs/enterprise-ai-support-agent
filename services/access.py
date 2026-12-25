@@ -35,6 +35,7 @@ def role_for(principal):
 
 def install_access(service, *, rag=False):
     from fastapi.responses import JSONResponse
+    from services import alert_queue
     if not any(k in os.environ for k in (
         "SUPPORT_GATEWAY_KEY", "SUPPORT_OIDC_ISSUER", "SUPPORT_ALLOWED_SUBJECTS",
         "SUPPORT_ADMIN_SUBJECTS", "SUPPORT_AGENT_SUBJECTS",
@@ -66,6 +67,7 @@ def install_access(service, *, rag=False):
             recorded TEXT DEFAULT CURRENT_TIMESTAMP)""")
         conn.execute("""CREATE INDEX IF NOT EXISTS alert_scope
             ON alert_attempts(service, issuer, id)""")
+        alert_queue.initialize(conn)
         conn.commit()
 
     def record_attempt(channel, metric, day, attempt, status):
@@ -76,6 +78,8 @@ def install_access(service, *, rag=False):
                     VALUES (?,?,?,?,?,?,?)""", (*scope, channel, metric, day, attempt, status))
         except sqlite3.Error:
             audit.exception("Could not save notification history")
+
+    alert_queue.attach(service, db, scope, record_attempt)
 
     limits = {
         "denied": int(os.getenv("SUPPORT_ALERT_DENIED", "10")),
@@ -101,6 +105,7 @@ def install_access(service, *, rag=False):
                     WHERE service=? AND issuer=? AND day=? AND metric=?""",
                     (*scope, day, metric)).fetchone()[0]
                 if count == limits[metric]:
+                    alert_queue.enqueue(conn, scope, metric, day, count)
                     return day, count
 
     def snapshot(days):
@@ -135,7 +140,9 @@ def install_access(service, *, rag=False):
             history = conn.execute("""SELECT recorded, channel, metric, day, attempt, status
                 FROM alert_attempts WHERE service=? AND issuer=? ORDER BY id DESC LIMIT 20""", scope)
             keys = ("UTC", "Channel", "Metric", "Day (IST)", "Attempt", "Status")
-            return dict(totals, daily=list(daily.values()), alerts=alerts,
+            queue = dict(conn.execute("""SELECT state, COUNT(*) FROM alert_jobs
+                WHERE service=? AND issuer=? GROUP BY state""", scope))
+            return dict(totals, daily=list(daily.values()), alerts=alerts, queue=queue,
                         history=[dict(zip(keys, row)) for row in history])
 
     @service.get("/admin/summary", include_in_schema=False)
@@ -195,8 +202,6 @@ def install_access(service, *, rag=False):
                     if crossing:
                         audit.warning("daily_threshold service=%s metric=%s day=%s count=%d",
                                       scope[0], metric, *crossing)
-                        from services.notifications import notify
-                        await asyncio.to_thread(notify, scope[0], metric, *crossing, record=record_attempt)
                 except sqlite3.Error:
                     audit.exception("Dashboard increment failed")
             if status in (401, 403) or route == "/ingest":

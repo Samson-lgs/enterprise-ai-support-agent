@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -60,9 +62,17 @@ class IngestRequest(APIModel):
     def validate_request(self) -> IngestRequest:
         if self.chunk_overlap >= self.chunk_size:
             raise ValueError("chunk_overlap must be smaller than chunk_size")
-        filenames = [document.source_filename.casefold() for document in self.documents]
-        if len(filenames) != len(set(filenames)):
-            raise ValueError("source_filename values must be unique per request")
+        pages_by_file: dict[str, set[str]] = {}
+        for document in self.documents:
+            name = document.source_filename.casefold()
+            section = document.section or ""
+            page = ""
+            if name.endswith(".pdf") and re.fullmatch(r"Page [1-9][0-9]*", section):
+                page = section
+            seen = pages_by_file.setdefault(name, set())
+            if seen and (not page or "" in seen or page in seen):
+                raise ValueError("Repeated filenames require distinct PDF page numbers")
+            seen.add(page)
         return self
 
 
@@ -208,3 +218,4 @@ def create_app(
 
 
 app = create_app()
+

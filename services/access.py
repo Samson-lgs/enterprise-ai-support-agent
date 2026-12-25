@@ -1,4 +1,5 @@
 """Trusted Streamlit gateway identity and server-side role mapping."""
+import logging
 import os
 import secrets
 from hashlib import sha256
@@ -38,6 +39,8 @@ def install_access(service, *, rag=False):
     if len(gateway) < 32 or not os.getenv("SUPPORT_OIDC_ISSUER", "").startswith("https://"):
         raise ValueError("Configure SUPPORT_GATEWAY_KEY and SUPPORT_OIDC_ISSUER")
 
+    audit = logging.getLogger("support.access")
+
     @service.middleware("http")
     async def authorize(request, call_next):
         path = request.scope["path"]
@@ -49,9 +52,30 @@ def install_access(service, *, rag=False):
             return await call_next(request)
         principal = request.headers.get("X-Support-Principal", "")
         role = role_for(principal)
+        if role:
+            request.state.audit_actor = principal
         basic = not rag and path in {"/chat", "/feedback", "/approval"}
         status = path == "/health" and role == "Support Agent"
         if not role or not (basic or status or role == "Admin"):
             return JSONResponse({"detail": "Forbidden"}, status_code=403)
         request.state.principal = principal
         return await call_next(request)
+
+    @service.middleware("http")
+    async def record_access(request, call_next):
+        path = request.scope["path"]
+        route = path if path in {"/health", "/chat", "/feedback", "/approval",
+                                 "/retrieve", "/ingest"} else "other"
+        status = 500
+        try:
+            response = await call_next(request)
+            status = response.status_code
+            return response
+        finally:
+            if status in (401, 403) or route == "/ingest":
+                audit.log(
+                    logging.WARNING if status >= 400 else logging.INFO,
+                    "access service=%s route=%s status=%d principal=%s",
+                    "rag" if rag else "agent", route, status,
+                    getattr(request.state, "audit_actor", "unknown"),
+                )

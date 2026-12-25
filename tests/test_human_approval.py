@@ -1,0 +1,46 @@
+import pytest
+from services.agent_service import approval
+from services.agent_service.approval import ApprovalStore, TicketProposal
+
+
+@pytest.fixture
+def proposal():
+    return TicketProposal("Issue", "Details", "normal")
+
+
+def test_approve_once(proposal):
+    store = ApprovalStore()
+    token = store.propose("session-a", proposal)
+    assert store.decide("session-a", token, True) == proposal
+    with pytest.raises(KeyError):
+        store.decide("session-a", token, True)
+
+
+def test_reject_consumes_token(proposal):
+    store = ApprovalStore()
+    token = store.propose("session-a", proposal)
+    assert store.decide("session-a", token, False) is None
+    with pytest.raises(KeyError):
+        store.decide("session-a", token, True)
+
+
+def test_other_session_cannot_decide(proposal):
+    store = ApprovalStore()
+    token = store.propose("session-a", proposal)
+    with pytest.raises(KeyError):
+        store.decide("session-b", token, True)
+    assert store.decide("session-a", token, True) == proposal
+
+
+def test_expired_approval(monkeypatch, proposal):
+    monkeypatch.setattr(approval, "monotonic", lambda: 100)
+    store = ApprovalStore(ttl_seconds=5)
+    token = store.propose("session-a", proposal)
+    monkeypatch.setattr(approval, "monotonic", lambda: 105)
+    with pytest.raises(KeyError):
+        store.decide("session-a", token, True)
+
+
+def test_unknown_token():
+    with pytest.raises(KeyError):
+        ApprovalStore().decide("session-a", "unknown", True)

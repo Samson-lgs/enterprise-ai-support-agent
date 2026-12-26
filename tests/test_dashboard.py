@@ -51,8 +51,8 @@ def test_dashboard(config, subject):
 
     response = Mock()
     response.json.return_value = {"denied": 3, "indexed": 1, "failed": 2}
-    response.json.return_value["daily"] = [dict(day="2026-12-25", denied=1, chats=2, indexed=1, failed=1, success=50.0)]
-    response.json.return_value["alerts"] = [dict(metric="denied", count=10, limit=10)]
+    response.json.return_value["daily"] = [{"day": "2026-12-25", "denied": 1, "chats": 2, "indexed": 1, "failed": 1, "success": 50.0}]
+    response.json.return_value["alerts"] = [{"metric": "denied", "count": 10, "limit": 10}]
     claims = Claims(iss="https://test.example", sub=subject, exp=4102444800)
     with patch("streamlit.user", claims), patch("requests.get", return_value=response) as get:
         app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "ui/app.py")).run()
@@ -117,8 +117,8 @@ def test_history(config):
 def test_chat_windows(config):
     import os
     import sqlite3
-    from datetime import date, timedelta
     from contextlib import closing
+    from datetime import date, timedelta
 
     app = FastAPI()
 
@@ -147,11 +147,13 @@ def test_chat_windows(config):
 def test_downloads(days):
     import csv
     from io import BytesIO, StringIO
+
     from pypdf import PdfReader
+
     from services.reports import export_reports
 
-    rows = [dict(day=f"2026-06-{i:02}", chats=4, indexed=3, failed=1,
-                 denied=2, message="private") for i in range(1, days+1)]
+    rows = [{"day": f"2026-06-{i:02}", "chats": 4, "indexed": 3, "failed": 1,
+                 "denied": 2, "message": "private"} for i in range(1, days+1)]
     rows[0].update(indexed=0, failed=0)
     raw, pdf = export_reports(rows[1:], rows, days)
     data = list(csv.reader(StringIO(raw.decode("utf-8-sig"))))
@@ -166,7 +168,8 @@ def test_downloads(days):
 
 def test_daily_alerts(config, monkeypatch, caplog):
     from datetime import datetime, timedelta
-    import services.access as access
+
+    from services import access
 
     monkeypatch.setenv("SUPPORT_ALERT_DENIED", "2")
     monkeypatch.setenv("SUPPORT_ALERT_FAILED", "2")

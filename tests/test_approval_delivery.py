@@ -63,3 +63,4 @@ def test_approval_delivery(monkeypatch, tmp_path, code):
         record, = log.read_text().splitlines()
         assert json.loads(record)["ticket_id"] == ticket["ticket_id"]
         assert sent == [{"text": f"Support escalation {ticket['ticket_id']}\nTitle: Login issue\nPriority: high"}]
+

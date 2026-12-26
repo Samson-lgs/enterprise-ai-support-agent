@@ -5,7 +5,7 @@ import pytest
 
 pytest.importorskip("google.adk")
 
-from agents.support_agent.agent import build_support_agent  # noqa: E402
+from agents.support_agent.agent import build_support_agent
 
 
 def test_specialist_tree():

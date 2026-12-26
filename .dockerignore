@@ -18,6 +18,8 @@ dist/
 .env
 .env.*
 !.env.example
+.streamlit/secrets.toml
+**/.streamlit/secrets.toml
 data/
 docs/
 tests/

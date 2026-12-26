@@ -33,6 +33,8 @@ env/
 .env.*
 !.env.example
 
+**/.streamlit/secrets.toml
+
 # Testing & linting caches
 .pytest_cache/
 .ruff_cache/

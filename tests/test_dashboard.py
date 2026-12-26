@@ -149,6 +149,7 @@ def test_downloads(days):
     from io import BytesIO, StringIO
 
     from pypdf import PdfReader
+
     from services.reports import export_reports
 
     rows = [{"day": f"2026-06-{i:02}", "chats": 4, "indexed": 3, "failed": 1,

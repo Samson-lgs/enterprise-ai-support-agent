@@ -5,7 +5,7 @@ import pytest
 
 pytest.importorskip("google.adk")
 
-from agents.support_agent.agent import build_support_agent  # noqa: E402
+from agents.support_agent.agent import build_support_agent
 
 
 def test_specialist_tree():
@@ -58,3 +58,4 @@ def test_diagnostic_limits_and_privacy():
     assert seen == ["vpn [REDACTED_EMAIL]", "mfa"]
     assert result["status"] == "evidence_collected"
     assert len(result["evidence"]) == 2
+

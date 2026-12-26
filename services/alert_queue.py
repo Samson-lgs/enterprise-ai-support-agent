@@ -58,7 +58,7 @@ def run_one(db, scope, record):
 
     try:
         notify(scope[0], metric, day, amount, record=capture, only=channel)
-    except Exception:
+    except (sqlite3.Error, OSError, ValueError, KeyError, RuntimeError):
         log.error("Alert worker failed job=%d", job_id)
         outcome = "unknown"
     with closing(sqlite3.connect(db)) as conn, conn:

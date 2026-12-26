@@ -10,9 +10,9 @@ from services.notifications import notify
 
 @pytest.fixture(autouse=True)
 def channels(monkeypatch):
-    for name, value in dict(SLACK_ENABLED="1", EMAIL_ENABLED="1", SMTP_HOST="smtp.example",
-                            SMTP_USER="test", SMTP_PASSWORD="private", FROM="a@example.org",
-                            TO="b@example.org", SLACK_WEBHOOK="https://hooks.slack.com/services/a/b/private").items():
+    for name, value in {"SLACK_ENABLED": "1", "EMAIL_ENABLED": "1", "SMTP_HOST": "smtp.example",
+                            "SMTP_USER": "test", "SMTP_PASSWORD": "private", "FROM": "a@example.org",
+                            "TO": "b@example.org", "SLACK_WEBHOOK": "https://hooks.slack.com/services/a/b/private"}.items():
         monkeypatch.setenv("SUPPORT_ALERT_" + name, value)
     with patch("services.notifications.HTTPSConnection") as web, patch("smtplib.SMTP_SSL") as mail:
         response = web.return_value.getresponse.return_value
@@ -31,7 +31,7 @@ def test_disabled(channels, monkeypatch):
 
 
 def test_threshold(channels, monkeypatch, tmp_path):
-    web, mail, smtp = channels
+    web, _mail, smtp = channels
     monkeypatch.setenv("SUPPORT_METRICS_DB", str(tmp_path / "db"))
     monkeypatch.setenv("SUPPORT_OIDC_ISSUER", "https://test.example")
     monkeypatch.setenv("SUPPORT_GATEWAY_KEY", "a"*40)
@@ -41,8 +41,9 @@ def test_threshold(channels, monkeypatch, tmp_path):
     client = TestClient(app)
     for _ in range(3):
         assert client.get("/health?token=private").status_code == 401
-    from services.alert_queue import run_one
     import os
+
+    from services.alert_queue import run_one
     while run_one(os.environ["SUPPORT_METRICS_DB"], ("agent", "https://test.example"), lambda *a: None):
         pass
     web.return_value.request.assert_called_once()
@@ -52,7 +53,7 @@ def test_threshold(channels, monkeypatch, tmp_path):
 
 
 def test_invalid_webhook_isolated(channels, monkeypatch, caplog):
-    web, mail, smtp = channels
+    web, _mail, smtp = channels
     monkeypatch.setenv("SUPPORT_ALERT_SLACK_WEBHOOK", "https://example.org/private")
     notify("rag", "failed", "2026-12-25", 3)
     web.assert_not_called()
@@ -61,7 +62,7 @@ def test_invalid_webhook_isolated(channels, monkeypatch, caplog):
 
 
 def test_failure_redaction(channels, caplog):
-    web, mail, smtp = channels
+    web, _mail, smtp = channels
     web.side_effect = OSError("private")
     smtp.login.side_effect = OSError("private")
     notify("agent", "denied", "2026-12-25", 10)
@@ -92,7 +93,7 @@ def test_retry_history(channels, monkeypatch, tmp_path):
         web.assert_not_called()
         from threading import Event
         done = Event()
-        with client() as restarted:
+        with client():
             import sqlite3
             from contextlib import closing
             with closing(sqlite3.connect(tmp_path / "history.db")) as db:
@@ -127,9 +128,10 @@ def test_smtp_recovery(channels):
 
 
 def test_queue_racing_workers(channels, tmp_path):
+    import sqlite3
     from concurrent.futures import ThreadPoolExecutor
     from contextlib import closing
-    import sqlite3
+
     from services.alert_queue import enqueue, initialize, run_one
 
     path = tmp_path / "queue.db"
@@ -145,8 +147,8 @@ def test_queue_racing_workers(channels, tmp_path):
 
 
 def test_slow_provider_does_not_block_response(channels, monkeypatch, tmp_path):
-    from threading import Event
     from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
 
     monkeypatch.setenv("SUPPORT_METRICS_DB", str(tmp_path / "queue.db"))
     monkeypatch.setenv("SUPPORT_OIDC_ISSUER", "https://test.example")
@@ -174,8 +176,9 @@ def test_slow_provider_does_not_block_response(channels, monkeypatch, tmp_path):
 
 def test_manual_recovery(channels, monkeypatch, tmp_path):
     import sqlite3
-    from contextlib import closing
     from concurrent.futures import ThreadPoolExecutor
+    from contextlib import closing
+
     from services.access import identity
 
     db = tmp_path / "recovery.db"

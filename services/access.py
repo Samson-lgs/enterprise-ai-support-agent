@@ -1,14 +1,13 @@
 """Trusted Streamlit gateway identity and server-side role mapping."""
 import asyncio
-from datetime import datetime, timedelta, timezone
-import sqlite3
-from contextlib import closing
-from pathlib import Path
 import logging
 import os
 import secrets
+import sqlite3
+from contextlib import closing
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
-
+from pathlib import Path
 
 
 def identity(issuer, subject):
@@ -36,10 +35,11 @@ def role_for(principal):
 def install_access(service, *, rag=False):
     from fastapi import Request
     from fastapi.responses import JSONResponse
+
     from services import alert_queue
-    if os.getenv("SUPPORT_ENV", "").lower() == "production":
-        if not os.getenv("SUPPORT_ALLOWED_SUBJECTS", "").strip():
-            raise ValueError("Production requires an explicit subject allowlist")
+    if (os.getenv("SUPPORT_ENV", "").lower() == "production"
+            and not os.getenv("SUPPORT_ALLOWED_SUBJECTS", "").strip()):
+        raise ValueError("Production requires an explicit subject allowlist")
     if not any(k in os.environ for k in (
         "SUPPORT_GATEWAY_KEY", "SUPPORT_OIDC_ISSUER", "SUPPORT_ALLOWED_SUBJECTS",
         "SUPPORT_ADMIN_SUBJECTS", "SUPPORT_AGENT_SUBJECTS",
@@ -128,7 +128,7 @@ def install_access(service, *, rag=False):
             for offset in reversed(range(days)):
                 day = (end - timedelta(days=offset)).isoformat()
                 if day >= first:
-                    daily[day] = dict(day=day, denied=0, chats=0, indexed=0, failed=0)
+                    daily[day] = {"day": day, "denied": 0, "chats": 0, "indexed": 0, "failed": 0}
             for day, metric, count in conn.execute("""SELECT day, metric, total FROM dashboard_daily
                     WHERE service=? AND issuer=? AND day BETWEEN ? AND ? AND metric!='start'""",
                     (*scope, first, end.isoformat())):
@@ -138,7 +138,7 @@ def install_access(service, *, rag=False):
                 row["success"] = round(100 * row["indexed"] / attempts, 1) if attempts else None
             current = daily.get(end.isoformat(), {})
             alerts = [
-                dict(metric=key, count=current[key], limit=limit)
+                {"metric": key, "count": current[key], "limit": limit}
                 for key, limit in limits.items() if current.get(key, 0) >= limit
             ]
             history = conn.execute("""SELECT recorded, channel, metric, day, attempt, status
@@ -152,7 +152,7 @@ def install_access(service, *, rag=False):
             recovery = []
             for job_id, channel, day, metric in candidates:
                 if channel in alert_queue.enabled():
-                    recovery.append(dict(id=job_id, channel=channel, day=day, metric=metric))
+                    recovery.append({"id": job_id, "channel": channel, "day": day, "metric": metric})
                 if len(recovery) == 20:
                     break
             records = conn.execute("""SELECT r.recorded, j.id, j.channel, substr(r.actor,1,12), j.state

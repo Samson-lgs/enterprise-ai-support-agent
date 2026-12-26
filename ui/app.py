@@ -45,7 +45,8 @@ if issuer is not None:
         st.error("Access denied or session expired.")
         st.button("Sign out", on_click=st.logout)
         st.stop()
-    from services.access import identity as principal_id, role_for
+    from services.access import identity as principal_id
+    from services.access import role_for
     principal = principal_id(issuer, subject)
     role = role_for(principal)
     st.sidebar.caption(f"Role · {role}")

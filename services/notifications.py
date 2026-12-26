@@ -7,7 +7,7 @@ import smtplib
 import ssl
 import time
 from email.message import EmailMessage
-from http.client import HTTPSConnection
+from http.client import HTTPException, HTTPSConnection
 
 log = logging.getLogger("support.notifications")
 
@@ -81,7 +81,7 @@ def notify(service, metric, day, count, *, record=None, only=None):
             delay = None
             try:
                 send(text)
-            except Exception as exc:
+            except (Rejected, HTTPException, OSError, ValueError, KeyError, RuntimeError) as exc:
                 if attempt < 3:
                     delay = retry_delay(exc, attempt)
                 rejected = isinstance(exc, (Rejected, smtplib.SMTPRecipientsRefused,
